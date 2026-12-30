@@ -124,6 +124,10 @@
   #ed.open > div { transform: none; }
   #ed header { display: flex; justify-content: space-between; align-items: center; color: #f9a8d4; font-weight: 800; font-size: 14px; }
   #ed button { min-height: 40px; padding: 0 16px; border-radius: 10px; background: #34d399; color: #020617; font-weight: 800; }
+  #ed-pick { display: flex; align-items: center; gap: 8px; color: #e2e8f0; font-size: 13px; margin-bottom: 8px; }
+  #ed-pick span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #ed-chips { display: flex; gap: 6px; overflow-x: auto; }
+  #ed #ed-chips button, #ed #ed-pick button { flex-shrink: 0; white-space: nowrap; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; padding: 0 12px; }
   #ed textarea { flex: 1; min-height: 0; width: 100%; resize: none; padding: 10px; border-radius: 12px; background: #020617; color: #f1f5f9; border: 1px solid #334155; font-size: 16px; line-height: 1.6; outline: none; }
 </style>
 <script>
@@ -142,7 +146,38 @@ document.addEventListener('DOMContentLoaded', () => {
     box.setSelectionRange(text.selectionStart, text.selectionStart);
     if (changed) { box.dispatchEvent(new Event('input')); box.dispatchEvent(new Event('change')); }
   };
-  box.addEventListener('click', () => { box.blur(); text.value = box.value; ed.classList.add('open'); });
+  // reactions inside the editor: pick a line with the arrows (or the cursor), then tap one
+  const bar = document.createElement('div');
+  bar.innerHTML = '<div id="ed-pick"><button type="button" data-d="-1">◀</button><span></span><button type="button" data-d="1">▶</button></div><div id="ed-chips"></div>';
+  ed.firstChild.appendChild(bar);
+  let line = 0;
+  const rows = () => text.value.split('\n');
+  const show = () => {
+    line = Math.max(0, Math.min(line, rows().length - 1));
+    bar.querySelector('span').textContent = 'Line ' + (line + 1) + ': ' + (rows()[line] || '(empty)');
+  };
+  const fromCursor = () => { line = text.value.slice(0, text.selectionStart).split('\n').length - 1; show(); };
+  ['click', 'keyup', 'input'].forEach(ev => text.addEventListener(ev, fromCursor));
+  bar.querySelectorAll('[data-d]').forEach(b => b.addEventListener('click', () => { text.blur(); line += Number(b.dataset.d); show(); }));
+  const fillChips = () => {
+    const area = bar.querySelector('#ed-chips'); area.textContent = '';
+    document.querySelectorAll('#chips button').forEach(orig => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = orig.textContent;
+      b.addEventListener('mousedown', e => e.preventDefault()); // keeps the keyboard as it is
+      b.addEventListener('click', () => {
+        if (!(rows()[line] || '').trim()) return;
+        const pos = rows().slice(0, line).join('\n').length + (line ? 1 : 0);
+        box.value = text.value; box.setSelectionRange(pos, pos);
+        orig.click();
+        text.value = box.value; show();
+      });
+      area.appendChild(b);
+    });
+  };
+  box.addEventListener('click', () => {
+    box.blur(); text.value = box.value; fillChips();
+    line = 0; show(); ed.classList.add('open');
+  });
   ed.querySelector('button').addEventListener('click', close);
   ed.addEventListener('click', e => { if (e.target === ed) close(); });
 });
@@ -1443,7 +1478,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const key = modelId + '|' + device;
         if (kokoroInstance && kokoroLoadedKey === key) return kokoroInstance;
         kokoroStatusEl.textContent = 'Loading kokoro-js...';
-        const mod = await import('https://esm.sh/kokoro-js');
+        const mod = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');
         const KokoroTTS = mod.KokoroTTS;
         if (!KokoroTTS) throw new Error('kokoro-js export unavailable');
         kokoroStatusEl.textContent = 'Downloading AI model (cached once)...';
