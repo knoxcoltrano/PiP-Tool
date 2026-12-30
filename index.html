@@ -1396,17 +1396,20 @@
         myVoice = null; cloneCache.clear(); $('myvoice-btn').textContent = '+ My Voice';
         showToast('My Voice turned off.');
       });
-      $('myvoice-input').addEventListener('change', e => {
+      $('myvoice-input').addEventListener('change', async e => {
         const file = e.target.files && e.target.files[0]; if (!file) return;
-        myVoice = file; cloneCache.clear(); $('myvoice-btn').textContent = 'My Voice ✓';
+        try { myVoice = new Blob([await file.arrayBuffer()], { type: file.type || 'audio/mpeg' }); }
+        catch (err) { showToast('Could not read that file. Save it to your phone first.', 5000); return; }
+        cloneCache.clear(); $('myvoice-btn').textContent = 'My Voice ✓';
         e.target.value = '';
         showToast('Sample loaded. Type your script, then tap Gen Voices.', 3500);
       });
       async function cloneLine(text) {
         if (cloneCache.has(text)) return cloneCache.get(text);
         const gc = await import('https://cdn.jsdelivr.net/npm/@gradio/client@1.14.2/dist/index.min.js');
-        if (!cloneApp) cloneApp = await gc.Client.connect('ResembleAI/Chatterbox');
-        const info = await cloneApp.view_api();
+        const step = async (name, job) => { try { return await job(); } catch (err) { throw new Error(name + ' failed: ' + (err.message || err.title || 'unknown')); } };
+        if (!cloneApp) cloneApp = await step('Connect', () => gc.Client.connect('https://resembleai-chatterbox.hf.space'));
+        const info = await step('API check', () => cloneApp.view_api());
         const ep = info.named_endpoints['/generate_tts_audio'];
         if (!ep) throw new Error('The Chatterbox demo has changed.');
         // the demo takes at most 300 characters per request
@@ -1415,8 +1418,8 @@
         for (const part of parts) {
           const args = ep.parameters.map(p => p.parameter_default);
           args[0] = part.trim(); args[1] = gc.handle_file(myVoice);
-          const res = await cloneApp.predict('/generate_tts_audio', args);
-          const wav = await fetch(res.data[0].url);
+          const res = await step('Generate', () => cloneApp.predict('/generate_tts_audio', args));
+          const wav = await step('Download', () => fetch(res.data[0].url));
           if (!wav.ok) throw new Error('Could not download the audio.');
           bufs.push(await ctx.decodeAudioData(await wav.arrayBuffer()));
         }
