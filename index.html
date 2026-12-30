@@ -1,0 +1,2809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PiP Talking Cam + Voice Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background-color: #0b0e14; color: #f8fafc; font-family: 'Inter', sans-serif;
+    }
+
+    #stage-shell {
+      position: relative; width: 100%; max-width: 400px; aspect-ratio: 9 / 16;
+      max-height: calc(100vh - 308px); border-radius: 24px; overflow: hidden;
+      background: #93b4ff;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      transition: max-width 0.3s ease, max-height 0.3s ease, border-radius 0.3s ease;
+    }
+
+    body.record-mode #app-header, body.record-mode #controls-panel { display: none !important; }
+    body.record-mode { background: #000000; }
+    body.record-mode #main-wrapper { padding: 0 !important; justify-content: center !important; }
+    body.record-mode #stage-shell {
+      max-width: 100vw; max-height: 100vh; height: 100vh; width: auto;
+      aspect-ratio: 9 / 16; border-radius: 0; box-shadow: none;
+    }
+
+    #three-canvas { display: block; width: 100%; height: 100%; }
+
+    body.exporting #controls-panel, body.exporting #app-header { pointer-events: none; opacity: 0.5; }
+
+    .stage-vignette {
+      position: absolute; inset: 0; pointer-events: none; z-index: 5;
+      background: radial-gradient(circle at 50% 48%, rgba(0,0,0,0) 56%, rgba(15,23,42,0.16) 100%);
+    }
+
+    #cc-overlay {
+      position: absolute; top: 4.5%; left: 44%; right: 4%; z-index: 15; pointer-events: none;
+      text-align: center; font-weight: 900; font-size: clamp(12px, 3.6vw, 17px); line-height: 1.12;
+      color: #ff7eb6;
+      text-shadow:
+        -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000,
+        0 -2px 0 #000, 0 2px 0 #000, -2px 0 0 #000, 2px 0 0 #000, 0 4px 10px rgba(0,0,0,0.65);
+      word-wrap: break-word; display: none;
+    }
+    #cc-overlay.cam-full {
+      top: auto; bottom: 11%; left: 7%; right: 7%; font-size: clamp(15px, 4.4vw, 22px);
+    }
+
+    #pip-border {
+      position: absolute; pointer-events: none; z-index: 12;
+      border: 2px solid rgba(255, 255, 255, 0.9); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4); display: none;
+    }
+
+    #exit-record-btn {
+      position: absolute; top: 16px; right: 16px; z-index: 40;
+      padding: 8px 14px; border-radius: 999px;
+      background: rgba(15, 23, 42, 0.85); color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.28); font-size: 12px; font-weight: 700;
+      opacity: 0; pointer-events: none; transition: opacity 0.25s ease;
+    }
+    body.record-mode.show-exit #exit-record-btn { opacity: 1; pointer-events: auto; }
+
+    #toast-msg {
+      position: fixed; top: 16px; left: 50%; transform: translateX(-50%) translateY(-16px); z-index: 100;
+      padding: 10px 16px; border-radius: 999px;
+      background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(244, 114, 182, 0.45);
+      color: #f8fafc; font-size: 11.5px; font-weight: 700;
+      opacity: 0; pointer-events: none; transition: all 0.25s ease;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45); max-width: 92vw; text-align: center;
+    }
+    #toast-msg.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    #scrubber {
+      -webkit-appearance: none; appearance: none; width: 100%; height: 6px;
+      border-radius: 999px; background: #334155; outline: none; cursor: pointer;
+    }
+    #scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; width: 16px; height: 16px;
+      border-radius: 50%; background: #f472b6; border: 2px solid #fff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); cursor: pointer;
+    }
+    #scrubber::-moz-range-thumb {
+      width: 16px; height: 16px; border-radius: 50%; background: #f472b6; border: 2px solid #fff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); cursor: pointer;
+    }
+
+    .mini-scroll::-webkit-scrollbar { width: 4px; }
+    .mini-scroll::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+    #stage-shell.square { aspect-ratio: 1; max-height: none; max-width: min(400px, max(210px, calc(100vh - 415px))); flex-shrink: 0; }
+    body:not(.record-mode) #stage-shell:not(.square) { max-height: none; width: min(100%, calc((100vh - 220px) * 9 / 16)); flex-shrink: 0; }
+    body.record-mode #stage-shell.square { aspect-ratio: 1; width: min(100vw, 100vh); height: auto; max-width: none; }
+    #panel-voices > *, #controls-panel, #app-header { flex-shrink: 0; }
+    #main-wrapper { overflow-y: auto; justify-content: flex-start; }
+  </style>
+<style>
+  /* tidy layout */
+  html, body { overflow-x: hidden; max-width: 100%; }
+  div:has(> #mouth-style) { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  div:has(> #mouth-style)::before { content: "Camera, face and pet"; grid-column: 1 / -1; color: #94a3b8; margin-top: 4px; }
+  div:has(> #mouth-style) > select { grid-column: span 2; width: 100%; min-width: 0; min-height: 36px; }
+  #pet-type { grid-column: 1 / -1 !important; }
+  div:has(> #mouth-style) > button { grid-column: span 2; min-height: 36px; }
+  div:has(> label > #mouth-y) { flex-wrap: wrap; justify-content: space-between; row-gap: 8px; }
+  div:has(> label > #mouth-y) > label:first-child { flex: 1 0 100%; white-space: nowrap; gap: 8px; }
+  div:has(> label > #mouth-y) > label { min-height: 28px; gap: 6px; }
+  div:has(> #gen-voices-btn) { display: flex !important; flex-wrap: wrap; gap: 6px; }
+  div:has(> #gen-voices-btn) > * { flex: 1 1 0; min-width: 0; min-height: 36px; display: flex; align-items: center; justify-content: center; max-width: none !important; }
+  div:has(> #gen-voices-btn) > #gen-voices-btn { flex: 1 0 100%; }
+  div:has(> #gen-voices-btn) > .hidden { display: none !important; }
+  div:has(> #gen-voices-btn) > #clear-audio-btn { flex: 0 0 40px; }
+</style>
+<style>
+  #script-box { min-height: 120px; font-size: 14px; line-height: 1.5; flex-shrink: 0; cursor: pointer; }
+  #ed { position: fixed; inset: 0; z-index: 9999; background: rgba(2,6,23,.7); display: flex; align-items: flex-start; justify-content: center; padding: 12px; opacity: 0; visibility: hidden; transition: opacity .2s, visibility .2s; }
+  #ed.open { opacity: 1; visibility: visible; }
+  #ed > div { width: 100%; max-width: 480px; height: 70dvh; max-height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 18px; background: #0f172a; border: 1px solid #334155; transform: translateY(40px) scale(.96); transition: transform .25s cubic-bezier(.2,.9,.3,1.2); }
+  #ed.open > div { transform: none; }
+  #ed header { display: flex; justify-content: space-between; align-items: center; color: #f9a8d4; font-weight: 800; font-size: 14px; }
+  #ed button { min-height: 40px; padding: 0 16px; border-radius: 10px; background: #34d399; color: #020617; font-weight: 800; }
+  #ed-pick { display: flex; align-items: center; gap: 8px; color: #e2e8f0; font-size: 13px; margin-bottom: 8px; }
+  #ed-pick span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #ed-chips { display: flex; gap: 6px; overflow-x: auto; }
+  #ed #ed-chips button, #ed #ed-pick button { flex-shrink: 0; white-space: nowrap; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; padding: 0 12px; }
+  #ed textarea { flex: 1; min-height: 0; width: 100%; resize: none; padding: 10px; border-radius: 12px; background: #020617; color: #f1f5f9; border: 1px solid #334155; font-size: 16px; line-height: 1.6; outline: none; }
+</style>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const box = document.getElementById('script-box');
+  box.readOnly = true; // tapping it opens the editor, not the keyboard
+  const ed = document.createElement('div');
+  ed.id = 'ed';
+  ed.innerHTML = '<div><header><span>Edit script</span><button type="button">✓ Close</button></header><textarea aria-label="Script editor" spellcheck="false"></textarea></div>';
+  document.body.appendChild(ed);
+  const text = ed.querySelector('textarea');
+  const close = () => {
+    text.blur(); ed.classList.remove('open');
+    const changed = box.value !== text.value;
+    box.value = text.value;
+    box.setSelectionRange(text.selectionStart, text.selectionStart);
+    if (changed) { box.dispatchEvent(new Event('input')); box.dispatchEvent(new Event('change')); }
+  };
+  // reactions inside the editor: pick a line with the arrows (or the cursor), then tap one
+  const bar = document.createElement('div');
+  bar.innerHTML = '<div id="ed-pick"><button type="button" data-d="-1">◀</button><span></span><button type="button" data-d="1">▶</button></div><div id="ed-chips"></div>';
+  ed.firstChild.appendChild(bar);
+  let line = 0;
+  const rows = () => text.value.split('\n');
+  const show = () => {
+    line = Math.max(0, Math.min(line, rows().length - 1));
+    bar.querySelector('span').textContent = 'Line ' + (line + 1) + ': ' + (rows()[line] || '(empty)');
+  };
+  const fromCursor = () => { line = text.value.slice(0, text.selectionStart).split('\n').length - 1; show(); };
+  ['click', 'keyup', 'input'].forEach(ev => text.addEventListener(ev, fromCursor));
+  bar.querySelectorAll('[data-d]').forEach(b => b.addEventListener('click', () => { text.blur(); line += Number(b.dataset.d); show(); }));
+  const fillChips = () => {
+    const area = bar.querySelector('#ed-chips'); area.textContent = '';
+    document.querySelectorAll('#chips button').forEach(orig => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = orig.textContent;
+      b.addEventListener('mousedown', e => e.preventDefault()); // keeps the keyboard as it is
+      b.addEventListener('click', () => {
+        if (!(rows()[line] || '').trim()) return;
+        const pos = rows().slice(0, line).join('\n').length + (line ? 1 : 0);
+        box.value = text.value; box.setSelectionRange(pos, pos);
+        orig.click();
+        text.value = box.value; show();
+      });
+      area.appendChild(b);
+    });
+  };
+  box.addEventListener('click', () => {
+    box.blur(); text.value = box.value; fillChips();
+    line = 0; show(); ed.classList.add('open');
+  });
+  ed.querySelector('button').addEventListener('click', close);
+  ed.addEventListener('click', e => { if (e.target === ed) close(); });
+});
+</script>
+</head>
+<body>
+  <div id="toast-msg"></div>
+
+  <div id="main-wrapper" class="w-full h-full flex flex-col items-center justify-between px-3 py-2 gap-1.5">
+
+    <!-- Top Header -->
+    <div id="app-header" class="w-full max-w-[400px] flex items-center justify-between px-1 gap-1.5">
+      <div class="flex items-center gap-1.5">
+        <span class="w-2.5 h-2.5 rounded-full bg-pink-400 animate-pulse"></span>
+        <span class="text-xs sm:text-sm font-extrabold tracking-wide uppercase text-slate-100">
+          PiP <span class="text-pink-300">Voices</span>
+        </span>
+      </div>
+      <div class="flex items-center gap-1">
+        <button id="export-btn" class="text-[10px] font-extrabold px-2.5 py-1.5 rounded-full bg-sky-400 hover:bg-sky-300 active:scale-95 text-slate-950 transition">Export MP4</button>
+        <button id="enter-record-btn" class="text-[10px] font-bold px-2 py-1.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 hover:bg-emerald-500/30 active:scale-95 transition flex items-center gap-1">
+          <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/></svg>
+          Record
+        </button>
+      </div>
+    </div>
+
+    <!-- Talking Cam Stage -->
+    <div id="stage-shell" class="square">
+      <canvas id="three-canvas"></canvas>
+      <div class="stage-vignette"></div>
+      <div id="pip-border"></div>
+      <div id="cc-overlay"></div>
+      <button id="exit-record-btn">Exit Record Mode</button>
+
+      <div id="error-overlay" class="hidden absolute inset-0 z-50 flex flex-col items-center justify-center p-6 text-center bg-slate-950/95">
+        <div class="w-12 h-12 rounded-2xl bg-red-500/20 border border-red-400/40 flex items-center justify-center mb-3">
+          <span class="text-xl font-black text-red-400">!</span>
+        </div>
+        <h2 class="text-sm font-extrabold text-white mb-1">3D Renderer Error</h2>
+        <p id="error-msg" class="text-xs text-slate-400 leading-relaxed break-words max-w-full"></p>
+      </div>
+    </div>
+
+    <!-- Bottom Controls Panel (Character / Voices) -->
+    <div id="controls-panel" class="w-full max-w-[400px] bg-slate-900/95 border border-slate-800 rounded-2xl p-2.5 flex flex-col gap-2 shadow-xl">
+
+      <div class="flex items-center justify-between gap-1.5 text-[11px] font-bold">
+        <span id="time-readout" class="text-slate-300 tabular-nums shrink-0 text-[10.5px]">0.0s / 30.0s</span>
+        <span id="groove-readout" class="text-pink-300 truncate flex-1 text-center text-[10.5px]">Ready</span>
+        <div class="flex bg-slate-800 p-0.5 rounded-lg shrink-0 gap-0.5">
+          <button id="tab-pip" class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold text-slate-300">Character</button>
+          <button id="tab-voices" class="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-pink-400 text-slate-950">Voices</button>
+        </div>
+      </div>
+
+      <div class="relative flex items-center">
+        <input id="scrubber" type="range" min="0" max="30" step="0.01" value="0" aria-label="Timeline Scrubber" />
+        <div class="pointer-events-none absolute inset-x-0 flex items-center h-0">
+          <span class="w-1 h-2.5 rounded-full bg-pink-400/70 absolute" style="left: 25%;"></span>
+          <span class="w-1 h-2.5 rounded-full bg-sky-400/70 absolute" style="left: 50%;"></span>
+          <span class="w-1 h-2.5 rounded-full bg-emerald-400/70 absolute" style="left: 75%;"></span>
+        </div>
+      </div>
+
+      <!-- TAB 1: CHARACTER / FACECAM -->
+      <div id="panel-pip" class="hidden flex-col gap-1.5">
+        <div id="cast-row" class="flex gap-1.5">
+          <button data-cast="1" class="flex-1 py-1.5 rounded-lg text-[11px] font-bold bg-slate-800">Solo</button>
+          <button data-cast="2" class="flex-1 py-1.5 rounded-lg text-[11px] font-bold bg-slate-800">Duo</button>
+          <button data-cast="3" class="flex-1 py-1.5 rounded-lg text-[11px] font-bold bg-slate-800">Trio</button>
+          <button data-cast="4" class="flex-1 py-1.5 rounded-lg text-[11px] font-bold bg-slate-800">Four</button>
+        </div>
+        <div id="gender-row" class="flex gap-1.5">
+          <button data-gender-idx="0" class="flex-1 py-1 rounded-lg text-[10px] font-extrabold border transition active:scale-95">#1 M</button>
+          <button data-gender-idx="1" class="flex-1 py-1 rounded-lg text-[10px] font-extrabold border transition active:scale-95">#2 F</button>
+          <button data-gender-idx="2" class="flex-1 py-1 rounded-lg text-[10px] font-extrabold border transition active:scale-95">#3 M</button>
+          <button data-gender-idx="3" class="flex-1 py-1 rounded-lg text-[10px] font-extrabold border transition active:scale-95">#4 F</button>
+        </div>
+        <div class="flex items-center gap-1.5 text-[10px] font-extrabold">
+          <div class="flex w-[112px] shrink-0 bg-slate-800 p-0.5 rounded-lg gap-0.5">
+            <button data-pipmode="pip" class="flex-1 py-1 rounded bg-pink-400 text-slate-950">Square</button>
+            <button data-pipmode="cam" class="flex-1 py-1 rounded text-slate-300">9:16</button>
+          </div>
+          <span class="text-[9.5px] font-semibold text-slate-400 truncate">Per-subject room backgrounds:</span>
+        </div>
+        <div id="bg-slots-row" class="grid grid-cols-2 gap-1"></div>
+
+        <div class="flex items-center gap-1 text-[10px] font-bold">
+          <select id="speaker-lock" class="bg-slate-800 border border-slate-700 rounded-lg px-1.5 py-1 text-slate-100 outline-none">
+            <option value="auto">Auto Cut</option>
+            <option value="0">#1 Only</option>
+            <option value="1">#2 Only</option>
+            <option value="2">#3 Only</option>
+            <option value="3">#4 Only</option>
+          </select>
+          <select id="mouth-style" class="bg-slate-800 border border-slate-700 rounded-lg px-1.5 py-1 text-slate-100 outline-none">
+            <option value="blocky">Mouth: Blocky</option>
+            <option value="minimal">Mouth: Line</option>
+            <option value="anime">Mouth: Anime</option>
+            <option value="cat">Mouth: Cat</option>
+            <option value="toothy">Mouth: Big Grin</option>
+            <option value="round">Mouth: Round</option>
+            <option value="smile">Mouth: Smile</option>
+            <option value="tiny">Mouth: Tiny</option>
+            <option value="fangs">Mouth: Fangs</option>
+            <option value="none">Mouth: Off</option>
+          </select>
+          <select id="pet-type" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-slate-100">
+              <option value="green">Pet: Original green</option><option value="pink">Pet: Original pink</option><option value="cat">Pet: Cat</option><option value="dog">Pet: Dog</option><option value="chick">Pet: Chick</option><option value="bunny">Pet: Bunny</option><option value="frog">Pet: Frog</option><option value="panda">Pet: Panda</option><option value="ghost">Pet: Ghost</option><option value="pig">Pet: Pig</option><option value="fox">Pet: Fox</option><option value="penguin">Pet: Penguin</option><option value="koala">Pet: Koala</option><option value="none">Pet: None</option>
+            </select>
+          <button id="pet-btn" class="px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200">Pet: On</button>
+          <button id="cc-btn" class="px-2 py-1 rounded-lg bg-yellow-400/20 border border-yellow-400/50 text-yellow-200">CC</button>
+        </div>
+
+        <div class="flex items-center gap-2 text-[10px] text-slate-300 font-semibold px-0.5">
+          <label class="flex items-center gap-1 flex-1">
+            Mouth height <input id="mouth-y" type="range" min="3" max="7.8" step="0.1" value="6.1" class="w-full accent-pink-400 h-1.5" />
+          </label>
+          <label class="flex items-center gap-1" title="Eyelid skin tone for blink animation">
+            Lid <input id="lid-color" type="color" value="#ffd8be" class="w-5 h-5 rounded border border-slate-600 bg-transparent cursor-pointer" />
+          </label>
+          <label class="flex items-center gap-1 cursor-pointer" title="Render mouth/blinks in front of the outer skin hat layer">
+            <input id="over-hat" type="checkbox" class="accent-pink-400" /> Hat
+          </label>
+          <label class="flex items-center gap-1 cursor-pointer">
+            <input id="blink-chk" type="checkbox" checked class="accent-pink-400" /> Blink
+          </label>
+        </div>
+      </div>
+
+      <!-- TAB 2: VOICES & SCRIPT -->
+      <div id="panel-voices" class="flex flex-col gap-1.5 mini-scroll pr-0.5">
+
+        <!-- Voice Engine Switcher -->
+        <div class="grid grid-cols-4 gap-0.5 bg-slate-800 p-0.5 rounded-lg text-[9.5px] font-extrabold">
+          <button data-engine="kokoro" class="py-1 rounded bg-emerald-400 text-slate-950">Free AI</button>
+          <button data-engine="elevenlabs" class="py-1 rounded text-slate-300">11Labs</button>
+          <button data-engine="openai" class="py-1 rounded text-slate-300">OpenAI</button>
+          <button data-engine="browser" class="py-1 rounded text-slate-300">Browser</button>
+        </div>
+
+        <!-- Engine-Specific Config Box -->
+        <div id="cfg-kokoro" class="bg-slate-950/80 border border-slate-800 rounded-lg px-2 py-1.5 flex flex-col gap-1 text-[9.5px] text-slate-300">
+          <div class="flex items-center justify-between gap-1">
+            <span id="kokoro-status" class="text-emerald-300 font-semibold truncate">Free local Kokoro AI (~85MB once)</span>
+            <select id="kokoro-device" class="bg-slate-800 border border-slate-700 rounded px-1 py-0.5 text-[9px] text-slate-200 outline-none shrink-0">
+              <option value="wasm">WASM (Safe)</option>
+              <option value="webgpu">WebGPU</option>
+            </select>
+          </div>
+          <input id="kokoro-model" type="text" value="onnx-community/Kokoro-82M-v1.0-ONNX" class="w-full bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[9px] text-slate-400 outline-none" title="Kokoro ONNX model repo" />
+        </div>
+
+        <div id="cfg-elevenlabs" class="hidden bg-slate-950/80 border border-slate-800 rounded-lg px-2 py-1.5 flex flex-col gap-1 text-[9.5px]">
+          <div class="flex gap-1">
+            <input id="el-key" type="password" placeholder="ElevenLabs API Key (saved locally)" class="flex-1 bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[9.5px] text-slate-100 outline-none" />
+            <button id="el-load-btn" class="px-2 py-1 rounded bg-sky-400 text-slate-950 font-extrabold text-[9.5px] shrink-0">Load Voices</button>
+          </div>
+          <div class="flex items-center gap-1">
+            <span class="text-slate-400">Model:</span>
+            <select id="el-model" class="flex-1 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[9.5px] text-slate-200 outline-none">
+              <option value="eleven_multilingual_v2">eleven_multilingual_v2 (Max Acting • 1x)</option>
+              <option value="eleven_flash_v2_5">eleven_flash_v2_5 (2× Free Credits • 0.5x)</option>
+              <option value="eleven_turbo_v2_5">eleven_turbo_v2_5 (Fast • 0.5x)</option>
+            </select>
+            <button id="el-clear-key" class="text-rose-300 underline px-1">Clear</button>
+          </div>
+        </div>
+
+        <div id="cfg-openai" class="hidden bg-slate-950/80 border border-slate-800 rounded-lg px-2 py-1.5 flex flex-col gap-1 text-[9.5px]">
+          <div class="flex gap-1">
+            <input id="oai-key" type="password" placeholder="OpenAI API Key (saved locally)" class="flex-1 bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[9.5px] text-slate-100 outline-none" />
+            <select id="oai-model" class="bg-slate-900 border border-slate-700 rounded px-1 py-1 text-[9.5px] text-slate-200 outline-none">
+              <option value="gpt-4o-mini-tts">gpt-4o-mini-tts</option>
+              <option value="tts-1">tts-1</option>
+              <option value="tts-1-hd">tts-1-hd</option>
+            </select>
+            <button id="oai-clear-key" class="text-rose-300 underline px-0.5">Clear</button>
+          </div>
+        </div>
+
+        <div id="cfg-browser" class="hidden bg-slate-950/80 border border-slate-800 rounded-lg px-2 py-1 text-[9.5px] text-amber-200 flex items-center justify-between">
+          <span>Preview only (browsers cannot save this into MP4).</span>
+          <button id="refresh-browser-voices" class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-bold">↻</button>
+        </div>
+
+        <!-- Per-Slot Voice + Pitch Pickers -->
+        <div id="voice-slots-container" class="flex flex-col gap-1"></div>
+
+        <!-- Speed & Cut Gap -->
+        <div class="flex items-center gap-2 text-[9.5px] text-slate-300 font-semibold px-0.5">
+          <label class="flex items-center gap-1 flex-1">
+            Spd <input id="voice-speed" type="range" min="0.85" max="1.30" step="0.02" value="1.12" class="w-full accent-emerald-400 h-1.5" />
+            <span id="voice-speed-val" class="tabular-nums w-7 text-right">1.12x</span>
+          </label>
+          <label class="flex items-center gap-1 flex-1">
+            Gap <input id="voice-gap" type="range" min="0.04" max="0.45" step="0.02" value="0.10" class="w-full accent-pink-400 h-1.5" />
+            <span id="voice-gap-val" class="tabular-nums w-7 text-right">0.10s</span>
+          </label>
+        </div>
+
+        <!-- Script Box -->
+        <textarea id="script-box" rows="3" placeholder="#1: Bro, copy my RAINBOW creeper tower!&#10;#2 [scared]: Uh oh... it's starting to shake!" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-1.5 text-[10px] text-slate-100 leading-snug resize-none outline-none focus:border-pink-400">#1: Bro, copy my RAINBOW creeper tower!
+#2: Red creeper, orange creeper, green creeper!
+#1 [hype]: That's not a creeper! That's literally DIRT!
+#2 [scared]: Wait a second... why is it starting to hiss?!</textarea>
+
+        <div class="flex gap-1 text-[10px] font-extrabold">
+          <button id="auto-btn" class="flex-1 py-1.5 rounded-lg bg-fuchsia-400 text-slate-950">✨ Auto Direct</button>
+          <button id="music-btn" class="px-2 rounded-lg bg-slate-800">🎵 On</button>
+          <button id="sfx-btn" class="px-2 rounded-lg bg-slate-800">🔊 On</button>
+        </div>
+        <div id="chips" class="flex gap-1 overflow-x-auto text-[10px] font-bold shrink-0"></div>
+        <div class="flex items-center gap-1">
+          <button id="gen-voices-btn" class="flex-1 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 active:scale-95 text-slate-950 text-[10.5px] font-extrabold transition">
+            ⚡ Gen Voices
+          </button>
+          <button id="dl-wav-btn" class="hidden px-2 py-1.5 rounded-lg bg-amber-300/20 border border-amber-300/50 text-amber-200 text-[10px] font-extrabold">↓ WAV</button>
+          <button id="asr-btn" class="px-2 py-1.5 rounded-lg bg-yellow-400/20 border border-yellow-400/50 text-yellow-200 text-[10px] font-extrabold">Auto CC</button>
+          <label class="px-2 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 text-[10px] font-extrabold cursor-pointer truncate max-w-[92px]">
+            <span id="audio-label">↑ Audio</span>
+            <input id="audio-input" type="file" accept="audio/*" class="hidden" />
+          </label>
+          <button id="clear-audio-btn" class="hidden px-2 py-1.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[10px] font-extrabold">✕</button>
+        </div>
+      </div>
+
+      <!-- Persistent Transport + Skin Upload -->
+      <div class="flex items-center justify-between gap-1.5">
+        <div class="flex items-center gap-1">
+          <button id="play-pause-btn" class="px-3 py-1.5 rounded-xl bg-pink-400 hover:bg-pink-300 active:scale-95 text-slate-950 text-xs font-extrabold transition flex items-center gap-1">
+            <span id="play-pause-icon">▶</span>
+            <span id="play-pause-label">Play</span>
+          </button>
+          <button id="restart-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 text-xs font-bold border border-slate-700 transition" title="Restart">↺</button>
+        </div>
+        <div class="flex items-center gap-1">
+          <button id="slot-btn" class="px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-pink-300 border border-slate-700 text-[11px] font-bold transition">#1</button>
+          <label class="px-2 py-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/30 active:scale-95 text-fuchsia-200 border border-fuchsia-400/40 text-[11px] font-bold cursor-pointer transition flex items-center gap-1">
+            ↑ Skin
+            <input id="skin-input" type="file" accept="image/png" class="hidden" />
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const store = {
+        get(k, d = '') { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (_) { return d; } },
+        set(k, v) { try { localStorage.setItem(k, v); } catch (_) {} },
+        del(k) { try { localStorage.removeItem(k); } catch (_) {} }
+      };
+
+      // ============================================================
+      // 1. UI ELEMENTS, TOAST & ERROR HANDLING
+      // ============================================================
+      const $ = id => document.getElementById(id);
+      const stageShell = $('stage-shell'), canvas = $('three-canvas');
+      const errorOverlay = $('error-overlay'), errorMsgEl = $('error-msg');
+      const timeReadout = $('time-readout'), grooveReadout = $('groove-readout');
+      const scrubber = $('scrubber');
+      const playPauseBtn = $('play-pause-btn'), playPauseIcon = $('play-pause-icon'), playPauseLabel = $('play-pause-label');
+      const restartBtn = $('restart-btn');
+      const slotBtn = $('slot-btn'), skinInput = $('skin-input');
+      const enterRecordBtn = $('enter-record-btn'), exitRecordBtn = $('exit-record-btn'), exportBtn = $('export-btn');
+      const toastMsg = $('toast-msg'), ccOverlay = $('cc-overlay');
+
+      const tabPip = $('tab-pip'), tabVoices = $('tab-voices');
+      const panelPip = $('panel-pip'), panelVoices = $('panel-voices');
+      const bgSlotsRow = $('bg-slots-row');
+
+      const speakerLockEl = $('speaker-lock'), mouthStyleEl = $('mouth-style');
+      const petBtn = $('pet-btn'), ccBtn = $('cc-btn');
+      const mouthYEl = $('mouth-y'), lidColorEl = $('lid-color'), overHatEl = $('over-hat'), blinkChkEl = $('blink-chk');
+
+      const kokoroStatusEl = $('kokoro-status'), kokoroDeviceEl = $('kokoro-device'), kokoroModelEl = $('kokoro-model');
+      const elKeyEl = $('el-key'), elModelEl = $('el-model'), elLoadBtn = $('el-load-btn'), elClearKeyBtn = $('el-clear-key');
+      const oaiKeyEl = $('oai-key'), oaiModelEl = $('oai-model'), oaiClearKeyBtn = $('oai-clear-key');
+      const refreshBrowserBtn = $('refresh-browser-voices');
+      const voiceSlotsContainer = $('voice-slots-container');
+      const voiceSpeedEl = $('voice-speed'), voiceSpeedVal = $('voice-speed-val');
+      const voiceGapEl = $('voice-gap'), voiceGapVal = $('voice-gap-val');
+      const scriptBox = $('script-box');
+      const genVoicesBtn = $('gen-voices-btn'), dlWavBtn = $('dl-wav-btn');
+      const audioInput = $('audio-input'), audioLabel = $('audio-label'), clearAudioBtn = $('clear-audio-btn');
+
+      elKeyEl.value = store.get('rv_el_key');
+      oaiKeyEl.value = store.get('rv_oai_key');
+      elKeyEl.addEventListener('change', () => store.set('rv_el_key', elKeyEl.value.trim()));
+      oaiKeyEl.addEventListener('change', () => store.set('rv_oai_key', oaiKeyEl.value.trim()));
+      elClearKeyBtn.addEventListener('click', () => { elKeyEl.value = ''; store.del('rv_el_key'); showToast('Cleared ElevenLabs key'); });
+      oaiClearKeyBtn.addEventListener('click', () => { oaiKeyEl.value = ''; store.del('rv_oai_key'); showToast('Cleared OpenAI key'); });
+
+      let toastTimer = null;
+      function showToast(text, duration = 2600) {
+        toastMsg.textContent = text;
+        toastMsg.classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastMsg.classList.remove('visible'), duration);
+      }
+
+      function showFatalError(msg) {
+        if (errorMsgEl) errorMsgEl.textContent = String(msg);
+        if (errorOverlay) errorOverlay.classList.remove('hidden');
+      }
+
+      window.onerror = (message, source, lineno) => {
+        showFatalError(message + (lineno ? ' (line ' + lineno + ')' : ''));
+        return false;
+      };
+
+      if (typeof THREE === 'undefined') {
+        showFatalError('Three.js failed to load. Check your internet connection, then reload.');
+        return;
+      }
+      try {
+        const tc = document.createElement('canvas');
+        const gl = tc.getContext('webgl') || tc.getContext('experimental-webgl');
+        if (!gl) { showFatalError('WebGL is unavailable in this browser.'); return; }
+        const lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext();
+      } catch (err) {
+        showFatalError('WebGL check failed: ' + err.message); return;
+      }
+
+      function setTab(which) {
+        const map = [['pip', panelPip, tabPip], ['voices', panelVoices, tabVoices]];
+        map.forEach(([id, panel, btn]) => {
+          const on = id === which;
+          panel.classList.toggle('hidden', !on);
+          panel.classList.toggle('flex', on);
+          btn.className = on
+            ? 'px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-pink-400 text-slate-950'
+            : 'px-1.5 py-0.5 rounded-md text-[10px] font-extrabold text-slate-300';
+        });
+      }
+      tabPip.addEventListener('click', () => setTab('pip'));
+      tabVoices.addEventListener('click', () => setTab('voices'));
+
+      let TOTAL_DURATION = 30.0;
+      const FIXED_DT = 1 / 60;
+
+      // ============================================================
+      // 2. THREE.JS RENDERER & LIGHTING
+      // ============================================================
+      let renderer;
+      try {
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 0.98;
+        renderer.outputEncoding = THREE.sRGBEncoding;
+      } catch (err) {
+        showFatalError('WebGL could not initialize: ' + err.message); return;
+      }
+
+      const lin = c => new THREE.Color(c).convertSRGBToLinear();
+
+      const contactShadowTex = (() => {
+        const c = document.createElement('canvas'); c.width = c.height = 64;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+        g.addColorStop(0, 'rgba(30,20,40,0.36)'); g.addColorStop(0.55, 'rgba(30,20,40,0.14)'); g.addColorStop(1, 'rgba(30,20,40,0)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+        return new THREE.CanvasTexture(c);
+      })();
+
+      // ============================================================
+      // 2B. DOMINANT SKIN COLOR EXTRACTOR FOR CC CAPTIONS
+      // ============================================================
+      function rgbToHsl(r, g, b) {
+        r /= 255; g /= 255; b /= 255;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        let h = 0, s = 0;
+        const l = (max + min) / 2;
+        if (max !== min) {
+          const d = max - min;
+          s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+          if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+          else if (max === g) h = (b - r) / d + 2;
+          else h = (r - g) / d + 4;
+          h /= 6;
+        }
+        return { h, s, l };
+      }
+
+      function hslToHex(h, s, l) {
+        const hue2rgb = (p, q, t) => {
+          if (t < 0) t += 1;
+          if (t > 1) t -= 1;
+          if (t < 1 / 6) return p + (q - p) * 6 * t;
+          if (t < 1 / 2) return q;
+          if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+          return p;
+        };
+        let r, g, b;
+        if (s === 0) {
+          r = g = b = l;
+        } else {
+          const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+          const p = 2 * l - q;
+          r = hue2rgb(p, q, h + 1 / 3);
+          g = hue2rgb(p, q, h);
+          b = hue2rgb(p, q, h - 1 / 3);
+        }
+        const toHex = x => Math.round(Math.max(0, Math.min(255, x * 255))).toString(16).padStart(2, '0');
+        return '#' + toHex(r) + toHex(g) + toHex(b);
+      }
+
+      function extractDominantSkinColor(source) {
+        const fallback = { fill: '#fde047', stroke: '#000000' };
+        try {
+          const c = document.createElement('canvas');
+          c.width = c.height = 64;
+          const g = c.getContext('2d');
+          g.drawImage(source, 0, 0, 64, 64);
+          const data = g.getImageData(0, 0, 64, 64).data;
+          const bins = new Map();
+          const STEP = 24;
+
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] < 180) continue;
+            const r = data[i], gr = data[i + 1], b = data[i + 2];
+            const hsl = rgbToHsl(r, gr, b);
+            const weight = (0.45 + hsl.s * 0.75) * (hsl.l < 0.22 ? 0.50 : 1.0);
+            const key = Math.floor(r / STEP) + ',' + Math.floor(gr / STEP) + ',' + Math.floor(b / STEP);
+            let bucket = bins.get(key);
+            if (!bucket) {
+              bucket = { weight: 0, count: 0, r: 0, g: 0, b: 0 };
+              bins.set(key, bucket);
+            }
+            bucket.weight += weight;
+            bucket.count += 1;
+            bucket.r += r;
+            bucket.g += gr;
+            bucket.b += b;
+          }
+
+          let best = null;
+          bins.forEach(bucket => {
+            if (!best || bucket.weight > best.weight) best = bucket;
+          });
+          if (!best || best.count === 0) return fallback;
+
+          const avgR = Math.round(best.r / best.count);
+          const avgG = Math.round(best.g / best.count);
+          const avgB = Math.round(best.b / best.count);
+          const hsl = rgbToHsl(avgR, avgG, avgB);
+
+          if (hsl.s < 0.18) {
+            if (hsl.l < 0.30) {
+              return { fill: hslToHex(hsl.h, hsl.s, Math.max(0.10, hsl.l)), stroke: '#ffffff' };
+            }
+            return { fill: hslToHex(hsl.h, hsl.s, Math.min(0.96, hsl.l)), stroke: '#000000' };
+          }
+          const readableL = Math.max(0.58, Math.min(0.78, hsl.l));
+          return { fill: hslToHex(hsl.h, hsl.s, readableL), stroke: '#000000' };
+        } catch (_) {
+          return fallback;
+        }
+      }
+
+      function makeCcTextShadow(strokeHex) {
+        const s = strokeHex;
+        const drop = s === '#ffffff' ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.65)';
+        return [
+          `-2px -2px 0 ${s}`, `2px -2px 0 ${s}`, `-2px 2px 0 ${s}`, `2px 2px 0 ${s}`,
+          `0 -2px 0 ${s}`, `0 2px 0 ${s}`, `-2px 0 0 ${s}`, `2px 0 0 ${s}`,
+          `0 4px 10px ${drop}`
+        ].join(', ');
+      }
+
+      // ============================================================
+      // 3. R15 SKINNED RIGS (Geometry + Bust Spring Physics)
+      // ============================================================
+      const U = 0.092;
+      function applySubBoxUVs(geo, u, v, w, h, d, uvOffsetY = 0, partH = h) {
+        const uv = geo.attributes.uv, yTop = v + d + uvOffsetY, yBot = yTop + partH;
+        const setFace = (fi, x1, y1, x2, y2) => {
+          const i = fi * 4;
+          uv.setXY(i, x1 / 64, 1 - y1 / 64); uv.setXY(i + 1, x2 / 64, 1 - y1 / 64);
+          uv.setXY(i + 2, x1 / 64, 1 - y2 / 64); uv.setXY(i + 3, x2 / 64, 1 - y2 / 64);
+        };
+        setFace(0, u + d + w, yTop, u + d + w + d, yBot);
+        setFace(1, u, yTop, u + d, yBot);
+        setFace(2, u + d, v, u + d + w, v + d);
+        setFace(3, u + d + w, v, u + d + w + w, v + d);
+        setFace(4, u + d, yTop, u + d + w, yBot);
+        setFace(5, u + d + w + d, yTop, u + d + w + d + w, yBot);
+        uv.needsUpdate = true;
+      }
+
+      function roundedSkinBox(w, h, d, uvArgs, SY = 6) {
+        const src = new THREE.BoxGeometry(w, h, d); applySubBoxUVs(src, ...uvArgs);
+        const geo = new THREE.BoxGeometry(w, h, d, 6, SY, 6);
+        const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+        const half = [w / 2, h / 2, d / 2], r = Math.min(0.45 * U, ...half);
+        const c = new THREE.Vector3(), n = new THREE.Vector3(), q = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          n.fromBufferAttribute(nor, i);
+          const face = Math.abs(n.x) > 0.5 ? (n.x > 0 ? 0 : 1) : Math.abs(n.y) > 0.5 ? (n.y > 0 ? 2 : 3) : (n.z > 0 ? 4 : 5);
+          q.fromBufferAttribute(pos, i);
+          const a = q.toArray().map((x, k) => {
+            const H = half[k], S = k === 1 ? SY : 6, j = Math.round((x / H + 1) * S / 2);
+            const edge = [-H, -H + r * 0.4, -H + r], low = S - j;
+            if (j < 3) return edge[j]; if (low < 3) return -edge[low];
+            return (-H + r) + (2 * H - 2 * r) * (j - 2) / (S - 4);
+          });
+          q.fromArray(a);
+          c.fromArray(a.map((x, k) => Math.max(r - half[k], Math.min(half[k] - r, x))));
+          n.subVectors(q, c).normalize();
+          const x = q.x / w + 0.5, y = q.y / h + 0.5, z = q.z / d + 0.5;
+          const [s0, t0] = [[1 - z, y], [z, y], [x, 1 - z], [x, z], [x, y], [1 - x, y]][face];
+          const S = src.attributes.uv, j = face * 4;
+          uv.setXY(i, S.getX(j) + (S.getX(j + 1) - S.getX(j)) * s0, S.getY(j + 2) + (S.getY(j) - S.getY(j + 2)) * t0);
+          q.copy(c).addScaledVector(n, r); pos.setXYZ(i, q.x, q.y, q.z); nor.setXYZ(i, n.x, n.y, n.z);
+        }
+        return geo;
+      }
+
+      const smoothstep = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+
+      function sculptBustField(xPx, yPx) {
+        const yApex = 9.15, topMix = smoothstep(yApex - 1.5, yApex + 1.5, yPx);
+        const rx = 2.28, ry = 2.48 + 0.12 * topMix;
+        const lobe = cx => {
+          const dxn = (xPx - cx) / rx, dyn = (yPx - yApex) / ry, r2 = dxn * dxn + dyn * dyn;
+          if (r2 >= 1) return 0;
+          const base = 1 - r2;
+          return Math.pow(base, 0.70 + 0.36 * topMix) * smoothstep(0, 0.45, base);
+        };
+        const lL = lobe(-1.62), lR = lobe(1.62);
+        const raw = (lL > 0 || lR > 0) ? Math.pow(Math.pow(lL, 3.2) + Math.pow(lR, 3.2), 1 / 3.2) : 0;
+        const by = (yPx - (yApex + 0.04)) / 2.25, bx = xPx / 1.52, br2 = bx * bx + by * by;
+        const bridge = br2 < 1 ? 0.38 * Math.pow(1 - br2, 1.6) : 0;
+        let rfa = Math.max(0, Math.min(1, (raw + 0.25 * bridge * (1 - 0.55 * raw)) / 1.03));
+        if (Math.abs(xPx) >= 3.98 || yPx <= 6.20 || yPx >= 11.78) rfa = 0;
+        return { dx: 0, dy: -0.10 * rfa * (1 - smoothstep(yApex - 0.6, yApex + 2.2, yPx)), dz: 2.28 * rfa, pw: Math.min(0.95, rfa * 1.15) * smoothstep(6.75, 7.75, yPx) * (1 - smoothstep(9.95, 11.10, yPx)) };
+      }
+
+      function createSculptedFemaleTorsoGeometry(uvX, uvY, inflate = 0) {
+        const w = (8 + inflate) * U, h = (12 + inflate) * U, d = (4 + inflate) * U;
+        const src = new THREE.BoxGeometry(w, h, d); applySubBoxUVs(src, uvX, uvY, 8, 12, 4, 0, 12);
+        const geo = new THREE.BoxGeometry(w, h, d, 18, 32, 8);
+        const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+        const half = [w / 2, h / 2, d / 2], r = Math.min(0.45 * U, ...half);
+        const halfW = (4 + inflate * 0.5) * U, infRatio = inflate / 0.4;
+        const c = new THREE.Vector3(), n = new THREE.Vector3(), q = new THREE.Vector3();
+        const si = [], sw = [];
+        for (let i = 0; i < pos.count; i++) {
+          n.fromBufferAttribute(nor, i);
+          const face = Math.abs(n.x) > 0.5 ? (n.x > 0 ? 0 : 1) : Math.abs(n.y) > 0.5 ? (n.y > 0 ? 2 : 3) : (n.z > 0 ? 4 : 5);
+          q.fromBufferAttribute(pos, i);
+          const xn = q.x / w + 0.5, yn = q.y / h + 0.5, zn = q.z / d + 0.5;
+          const [s0, t0] = [[1 - zn, yn], [zn, yn], [xn, 1 - zn], [xn, zn], [xn, yn], [1 - xn, yn]][face];
+          const S = src.attributes.uv, j = face * 4;
+          uv.setXY(i, S.getX(j) + (S.getX(j + 1) - S.getX(j)) * s0, S.getY(j + 2) + (S.getY(j) - S.getY(j + 2)) * t0);
+          c.set(Math.max(r - half[0], Math.min(half[0] - r, q.x)), Math.max(r - half[1], Math.min(half[1] - r, q.y)), Math.max(r - half[2], Math.min(half[2] - r, q.z)));
+          n.subVectors(q, c); if (n.lengthSq() > 1e-8) { n.normalize(); q.copy(c).addScaledVector(n, r); }
+          const yL = q.y + 6 * U, yPx = yL / U;
+          const wp = Math.exp(-Math.pow((yPx - 3.2) / 2.0, 2)), hf = Math.exp(-Math.pow(yPx / 1.6, 2));
+          q.x *= 1 - 0.18 * wp + 0.02 * hf; q.z *= 1 - 0.06 * wp + 0.01 * hf;
+          let yF = yL, bw = 0;
+          if (q.z > 0 && yPx > 6.20 && yPx < 11.80) {
+            const fs = smoothstep(0, d * 0.45, q.z);
+            const b = sculptBustField(Math.max(-4, Math.min(4, (q.x / halfW) * 4)), yPx);
+            const ly = infRatio * 0.16 * Math.max(-1, Math.min(1, (yPx - 9.15) / 0.6)) * smoothstep(0.05, 0.5, b.dz);
+            q.x += b.dx * U * fs; yF += (b.dy + ly) * U * fs; q.z += b.dz * (1 + 0.10 * infRatio) * U * fs; bw = b.pw * fs;
+          }
+          pos.setXYZ(i, q.x, yF, q.z);
+          const cb = smoothstep(3.0, 6.8, yPx), rem = Math.max(0, 1 - bw);
+          si.push(0, 1, 2, 0); sw.push(rem * (1 - cb), rem * cb, bw, 0);
+        }
+        geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+        geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+        geo.computeVertexNormals();
+        return geo;
+      }
+
+      function createPixelSkinTexture(palette) {
+        const c = document.createElement('canvas'); c.width = c.height = 64;
+        const ctx = c.getContext('2d'); ctx.clearRect(0, 0, 64, 64);
+        const fill = (x, y, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); };
+        const { skin, skinShade, hair, hairHi, hairDk, top, topLt, accent, pants, shoe, eye } = palette;
+        fill(0, 8, 8, 8, hair); fill(16, 8, 8, 8, hair); fill(24, 8, 8, 8, hairDk);
+        fill(8, 0, 8, 8, hairHi); fill(16, 0, 8, 8, skinShade);
+        fill(8, 8, 8, 8, skin); fill(8, 8, 8, 2, hair); fill(8, 10, 1, 2, hair); fill(15, 10, 1, 2, hair);
+        fill(9, 12, 2, 2, '#fff'); fill(10, 12, 1, 2, eye); fill(13, 12, 2, 2, '#fff'); fill(13, 12, 1, 2, eye);
+        fill(9, 14, 1, 1, '#fda4af'); fill(14, 14, 1, 1, '#fda4af'); fill(11, 14, 2, 1, '#be123c');
+        fill(40, 0, 8, 8, hairHi); fill(40, 8, 8, 3, hair); fill(40, 11, 1, 3, hairDk); fill(47, 11, 1, 3, hairDk);
+        fill(32, 8, 8, 6, hair); fill(48, 8, 8, 6, hair); fill(56, 8, 8, 8, hairDk);
+        fill(16, 20, 24, 12, top); fill(20, 16, 8, 4, top); fill(28, 16, 8, 4, pants);
+        fill(22, 20, 1, 4, accent); fill(25, 20, 1, 4, accent); fill(21, 27, 6, 3, topLt); fill(22, 29, 4, 1, '#0f172a');
+        fill(20, 36, 8, 2, topLt); fill(32, 36, 8, 3, top);
+        fill(40, 20, 16, 9, top); fill(44, 16, 4, 4, topLt); fill(40, 29, 16, 3, skin); fill(48, 16, 4, 4, skinShade);
+        fill(32, 52, 16, 9, top); fill(36, 48, 4, 4, topLt); fill(32, 61, 16, 3, skin); fill(40, 48, 4, 4, skinShade);
+        fill(0, 20, 16, 10, pants); fill(4, 16, 4, 4, pants); fill(0, 30, 16, 2, shoe); fill(8, 16, 4, 4, '#94a3b8');
+        fill(16, 52, 16, 10, pants); fill(20, 48, 4, 4, pants); fill(16, 62, 16, 2, shoe); fill(24, 48, 4, 4, '#94a3b8');
+        const tex = new THREE.CanvasTexture(c);
+        tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.encoding = THREE.sRGBEncoding;
+        return tex;
+      }
+
+      function buildR15Rig(palette, isFemaleDefault = false, existingTex = null) {
+        const tex = existingTex || createPixelSkinTexture(palette);
+        const innerMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.62, metalness: 0.0, alphaTest: 0.5 });
+        const outerMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.62, alphaTest: 0.5, side: THREE.DoubleSide });
+        const skinIn = innerMat.clone(), skinOut = outerMat.clone();
+        skinIn.skinning = true; skinOut.skinning = true;
+
+        function makePart(w, h, d, inUV, outUV, inflate) {
+          const g = new THREE.Group();
+          const m = new THREE.Mesh(roundedSkinBox(w * U, h * U, d * U, [inUV[0], inUV[1], w, h, d, 0, h]), innerMat);
+          g.add(m);
+          if (outUV) {
+            const om = new THREE.Mesh(roundedSkinBox((w + inflate) * U, (h + inflate) * U, (d + inflate) * U, [outUV[0], outUV[1], w, h, d, 0, h]), outerMat);
+            g.add(om);
+          }
+          return g;
+        }
+
+        const root = new THREE.Group();
+        const shadowMat = new THREE.MeshBasicMaterial({ map: contactShadowTex, transparent: true, opacity: 0.8, depthWrite: false });
+        const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 1.35), shadowMat);
+        shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.01; root.add(shadow);
+
+        const hipsPivot = new THREE.Group(); hipsPivot.position.set(0, 12 * U, 0); root.add(hipsPivot);
+        const V = (x, y) => new THREE.Vector3(x * U, y * U, 0);
+
+        function bendyLimb(parent, at, w, h, d, top, joint, soft, inUV, outUV, inflate, shift = 0) {
+          const a = new THREE.Bone(), c = new THREE.Bone(); c.position.y = joint; a.add(c);
+          const holder = new THREE.Group(); holder.position.copy(at); parent.add(holder);
+          [[inUV, 0, skinIn], [outUV, inflate, skinOut]].forEach(([uvo, inf, m_], layer) => {
+            const geo = roundedSkinBox((w + inf) * U, (h + inf) * U, (d + inf) * U, [uvo[0], uvo[1], w, h, d, 0, h], 32);
+            geo.translate(shift, top - h * U / 2, 0);
+            const pos = geo.attributes.position, idx = [], wt = [], up = joint > 0;
+            for (let i = 0; i < pos.count; i++) {
+              let t = Math.max(0, Math.min(1, ((pos.getY(i) - joint) * (up ? 1 : -1)) / (2 * soft) + 0.5));
+              t = t * t * (3 - 2 * t); idx.push(0, 1, 0, 0); wt.push(1 - t, t, 0, 0);
+            }
+            geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
+            geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(wt, 4));
+            const m = new THREE.SkinnedMesh(geo, m_);
+            m.frustumCulled = false; holder.add(m);
+            if (!layer) m.add(a);
+            root.updateMatrixWorld(true);
+            if (!layer) { holder.userData.skel = new THREE.Skeleton([a, c]); holder.userData.skel.calculateInverses(); }
+            m.bind(holder.userData.skel, m.matrixWorld);
+          });
+          return [a, c];
+        }
+
+        const waistPivot = new THREE.Bone(), chestPivot = new THREE.Bone();
+        chestPivot.position.y = 5 * U; waistPivot.add(chestPivot); hipsPivot.add(waistPivot);
+
+        const maleTorsoHolder = new THREE.Group(); hipsPivot.add(maleTorsoHolder);
+        root.updateMatrixWorld(true);
+        const maleSkel = new THREE.Skeleton([waistPivot, chestPivot]);
+        [[[16, 16], 0, skinIn], [[16, 32], 0.42, skinOut]].forEach(([uvo, inf, m_], layer) => {
+          const geo = roundedSkinBox((8 + inf) * U, (12 + inf) * U, (4 + inf) * U, [uvo[0], uvo[1], 8, 12, 4, 0, 12], 32);
+          geo.translate(0, 6 * U, 0);
+          const pos = geo.attributes.position, idx = [], wt = [];
+          for (let i = 0; i < pos.count; i++) {
+            let t = Math.max(0, Math.min(1, (pos.getY(i) - 5 * U) / (4.4 * U) + 0.5));
+            t = t * t * (3 - 2 * t); idx.push(0, 1, 0, 0); wt.push(1 - t, t, 0, 0);
+          }
+          geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
+          geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(wt, 4));
+          const m = new THREE.SkinnedMesh(geo, m_);
+          m.frustumCulled = false; maleTorsoHolder.add(m);
+          root.updateMatrixWorld(true); if (!layer) maleSkel.calculateInverses(); m.bind(maleSkel, m.matrixWorld);
+        });
+
+        const fWaistBone = new THREE.Bone(), fChestBone = new THREE.Bone();
+        fChestBone.position.y = 5 * U; fWaistBone.add(fChestBone);
+        const bustRestPos = new THREE.Vector3(0, 4.15 * U, 1.4 * U);
+        const bustBone = new THREE.Bone(); bustBone.position.copy(bustRestPos); fChestBone.add(bustBone);
+        const femaleTorsoHolder = new THREE.Group(); femaleTorsoHolder.add(fWaistBone); hipsPivot.add(femaleTorsoHolder);
+        root.updateMatrixWorld(true);
+        const femaleSkel = new THREE.Skeleton([fWaistBone, fChestBone, bustBone]);
+        [[16, 16, 0, skinIn], [16, 32, 0.40, skinOut]].forEach(([uvX, uvY, inf, m_], layer) => {
+          const m = new THREE.SkinnedMesh(createSculptedFemaleTorsoGeometry(uvX, uvY, inf), m_);
+          m.frustumCulled = false; femaleTorsoHolder.add(m);
+          root.updateMatrixWorld(true); if (!layer) femaleSkel.calculateInverses(); m.bind(femaleSkel, m.matrixWorld);
+        });
+        maleTorsoHolder.visible = !isFemaleDefault;
+        femaleTorsoHolder.visible = isFemaleDefault;
+
+        const headPivot = new THREE.Group(); headPivot.position.set(0, 7 * U, 0); chestPivot.add(headPivot);
+        const head = makePart(8, 8, 8, [0, 0], [32, 0], 0.62); head.position.y = 4 * U; headPivot.add(head);
+
+        const [rShoulder, rElbow] = bendyLimb(chestPivot, V(-5.3, 5.5), 4, 12, 4, 1.5 * U, -5.5 * U, 1.8 * U, [40, 16], [40, 32], 0.32, -0.7 * U);
+        const [lShoulder, lElbow] = bendyLimb(chestPivot, V(5.3, 5.5), 4, 12, 4, 1.5 * U, -5.5 * U, 1.8 * U, [32, 48], [48, 48], 0.32, 0.7 * U);
+        const [rHip, rKnee] = bendyLimb(hipsPivot, V(-2, -0.5), 4, 12, 4, 0.7 * U, -5.5 * U, 1.8 * U, [0, 16], [0, 32], 0.28);
+        const [lHip, lKnee] = bendyLimb(hipsPivot, V(2, -0.5), 4, 12, 4, 0.7 * U, -5.5 * U, 1.8 * U, [16, 48], [0, 48], 0.28);
+
+        return {
+          root, shadow, shadowMat, hipsPivot, waistPivot, chestPivot,
+          fWaistBone, fChestBone, bustBone, bustRestPos, maleTorsoHolder, femaleTorsoHolder,
+          headPivot, head, rShoulder, rElbow, lShoulder, lElbow, rHip, rKnee, lHip, lKnee,
+          innerMat, outerMat, skinIn, skinOut, texture: tex, isFemale: isFemaleDefault,
+          physics: {
+            y: 0, vy: 0, x: 0, vx: 0, z: 0, vz: 0, rx: 0, vrx: 0, ry: 0, vry: 0,
+            lastWorldY: null, lastWorldX: null, lastWorldZ: null, lastVy: 0, lastVx: 0, lastVz: 0,
+            lastPitch: 0, lastYaw: 0, lastRoll: 0, lastVPitch: 0, lastVYaw: 0, lastVRoll: 0,
+            hx: 0, vhx: 0, hy: 0, vhy: 0, hz: 0, vhz: 0,
+            armY: 0, varmY: 0, armZ: 0, varmZ: 0,
+            py: 0, vpy: 0, px: 0, vpx: 0, pz: 0, vpz: 0, prx: 0, vprx: 0, prz: 0, vprz: 0,
+            lastHeadX: null, lastHeadY: null, lastHeadZ: null, lastHeadVx: 0, lastHeadVy: 0, lastHeadVz: 0,
+            lastBoomSeg: null
+          }
+        };
+      }
+
+      // Initial character palettes & gender defaults
+      const PALETTES = [
+        { skin: '#ffd8be', skinShade: '#f3be9e', hair: '#ff7eb6', hairHi: '#ffa8ce', hairDk: '#e05393', top: '#1e293b', topLt: '#334155', accent: '#38bdf8', pants: '#0f172a', shoe: '#f8fafc', eye: '#0ea5e9' },
+        { skin: '#f5cfa8', skinShade: '#e4b88d', hair: '#3b2618', hairHi: '#5c3c27', hairDk: '#24160d', top: '#2563eb', topLt: '#3b82f6', accent: '#facc15', pants: '#1e293b', shoe: '#e2e8f0', eye: '#38bdf8' },
+        { skin: '#ffe0c8', skinShade: '#f0c7a8', hair: '#67e8f9', hairHi: '#a5f3fc', hairDk: '#06b6d4', top: '#0d9488', topLt: '#14b8a6', accent: '#f472b6', pants: '#1e1b2e', shoe: '#f0fdfa', eye: '#0d9488' },
+        { skin: '#ffd5b8', skinShade: '#eebc9a', hair: '#92400e', hairHi: '#b45309', hairDk: '#78350f', top: '#fb7185', topLt: '#fda4af', accent: '#fef3c7', pants: '#44403c', shoe: '#fef2f2', eye: '#f59e0b' }
+      ];
+      const DEFAULT_IS_FEMALE = [false, true, false, true];
+
+      // ============================================================
+      // 4. PiP WEBCAM SCENE, 4 ROOM PRESETS + GREEN SCREEN, PET & FACE
+      // ============================================================
+      const pipScene = new THREE.Scene();
+      const pipCam = new THREE.PerspectiveCamera(34, 1, 0.2, 30);
+      pipCam.position.set(0.24, 2.38, 3.65); pipCam.lookAt(0, 2.26, 0);
+      pipScene.add(new THREE.HemisphereLight(0xfff7ed, 0x94a3b8, 0.85));
+      const pipKey = new THREE.DirectionalLight(0xfff2dc, 1.05); pipKey.position.set(2.5, 4.2, 4.5); pipScene.add(pipKey);
+      const pipFill = new THREE.DirectionalLight(0xcce7ff, 0.4); pipFill.position.set(-3, 2.0, 2.5); pipScene.add(pipFill);
+
+      function mcCanvasTex(paint, rx = 1, ry = 1) {
+        const c = document.createElement('canvas'); c.width = c.height = 16;
+        paint(c.getContext('2d'));
+        const t = new THREE.CanvasTexture(c);
+        t.magFilter = t.minFilter = THREE.NearestFilter;
+        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
+        t.encoding = THREE.sRGBEncoding; return t;
+      }
+
+      // ---- VOXEL SCENERY: 16px textures, baked smooth lighting + AO ----
+      const skyTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 64);
+        gr.addColorStop(0, '#2f7fe8'); gr.addColorStop(0.55, '#74bdfa'); gr.addColorStop(0.75, '#d8f0ff'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+        const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t; })();
+      const bgScene = new THREE.Scene();
+      const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+      function tex(base, paint, amp = 0.16) {
+        return mcCanvasTex(g => {
+          g.fillStyle = base; g.fillRect(0, 0, 16, 16); if (paint) paint(g);
+          const d = g.getImageData(0, 0, 16, 16);
+          for (let i = 0; i < 256; i++) { const k = 1 + (hash(i + base.charCodeAt(1) * 7) - 0.5) * amp; for (let c = 0; c < 3; c++) d.data[i * 4 + c] *= k; }
+          g.putImageData(d, 0, 0);
+        });
+      }
+      const R = (g, c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+      const planks = (b, l) => tex(b, g => [0, 1, 2, 3].forEach(r => { R(g, l, 0, r * 4 + 3, 16, 1); R(g, l, (r * 5 + 3) % 16, r * 4, 1, 3); }));
+      const bark = (b, l) => tex(b, g => { for (let x = 1; x < 16; x += 3) R(g, l, x, (x * 5) % 6, 1, 11); }, 0.25);
+      const speck = (b, cols) => tex(b, g => { for (let i = 0; i < 60; i++) R(g, cols[i % cols.length], (hash(i) * 16) | 0, (hash(i + 99) * 16) | 0, 2, 1); }, 0.2);
+      const brick = tex('#8b8f94', g => { [7, 15].forEach(y => R(g, '#55595e', 0, y, 16, 1)); R(g, '#55595e', 7, 0, 1, 7); R(g, '#55595e', 15, 8, 1, 7); R(g, '#a9adb2', 0, 0, 7, 1); });
+      const shelf = (wood, books) => tex(wood, g => [1, 9].forEach(y => { R(g, '#2a190d', 0, y, 16, 6); for (let x = 1; x < 15; x += 2) R(g, books[(x + y) % books.length], x, y + (x % 3 ? 0 : 1), 2, 6 - (x % 3 ? 0 : 1)); }), 0.1);
+      const glow = (a, b, c) => tex(a, g => { R(g, b, 2, 2, 12, 12); for (let i = 0; i < 22; i++) R(g, c, 2 + ((hash(i) * 11) | 0), 2 + ((hash(i + 40) * 11) | 0), 2, 2); });
+      const grassSide = tex('#8a5c38', g => { R(g, '#5cab3c', 0, 0, 16, 3); for (let x = 0; x < 16; x += 2) R(g, '#4e9632', x, 3, 1, 1 + (x * 7) % 3); }, 0.25);
+      const T = {
+        oak: planks('#b08552', '#6f4f2c'), oakLog: bark('#6b4a28', '#452e17'), quartz: planks('#e6e1da', '#bdb6ac'), brick,
+        cherry: planks('#e3a9ae', '#b06f7a'), cherryLog: bark('#4a2631', '#2c141c'),
+        books: shelf('#9a7040', ['#b8322b', '#2f5fc4', '#2f8a46', '#d9a521', '#7c4bb0']), pinkBooks: shelf('#c9828d', ['#f472b6', '#a78bfa', '#67c8e8', '#f7e08a', '#f8fafc']),
+        leaf: speck('#3f8f2f', ['#56ad3c', '#2d6b22', '#6cc24a']), pink: speck('#f0a6c8', ['#ffd1e6', '#d9709f', '#fbe3ef']),
+        stone: speck('#7f848a', ['#6b7076', '#969ba1']), ore: speck('#7f848a', ['#6b7076', '#969ba1', '#4fe0e8']),
+        diamond: tex('#55d6d0', g => { R(g, '#c9fffb', 1, 1, 14, 1); R(g, '#c9fffb', 1, 1, 1, 14); R(g, '#238f94', 1, 14, 14, 1); R(g, '#238f94', 14, 1, 1, 14); R(g, '#8ff0ea', 4, 4, 5, 3); }),
+        lamp: glow('#a8661f', '#f2b53c', '#fff0a8'), sea: glow('#5fb8b0', '#bfeee6', '#ffffff'),
+        grass: speck('#62b13f', ['#77c94f', '#4f9632']), red: planks('#c4352b', '#8a1f1a'), roof: planks('#3a2438', '#1f1220'), water: speck('#2f5fa8', ['#4a82c8', '#7fb4e8', '#254c8c']),
+        side: grassSide, dirt: speck('#8a5c38', ['#6f4628', '#a4734a'])
+      };
+      const B = 0.6;
+      // face: normal, 4 corners (0/1 offsets), directional shade
+      const FACES = [
+        [[0, 0, 1], [[0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]], 0.74],
+        [[1, 0, 0], [[1, 0, 1], [1, 0, 0], [1, 1, 1], [1, 1, 0]], 0.5],
+        [[-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 1]], 0.5],
+        [[0, 1, 0], [[0, 1, 1], [1, 1, 1], [0, 1, 0], [1, 1, 0]], 1.05],
+        [[0, -1, 0], [[0, 0, 0], [1, 0, 0], [0, 0, 1], [1, 0, 1]], 0.3]
+      ];
+      function world(sky, amb, lamps, fill) {
+        const group = new THREE.Group(), cells = new Map(), K = (x, y, z) => x + ',' + y + ',' + z;
+        fill((t, x, y, z) => cells.set(K(x, y, z), { t, x, y, z }));
+        const solid = (x, y, z) => cells.has(K(x, y, z)) ? 1 : 0, buckets = {};
+        cells.forEach(c => FACES.forEach(([n, corners, shade], fi) => {
+          const p = [c.x + n[0], c.y + n[1], c.z + n[2]];
+          if (solid(...p)) return;
+          const name = c.t === 'grass' && fi !== 3 ? (fi === 4 ? 'dirt' : 'side') : c.t;
+          const bk = buckets[name] || (buckets[name] = { pos: [], uv: [], col: [], idx: [] });
+          const base = bk.pos.length / 3, ax = [0, 1, 2].filter(a => !n[a]), aos = [];
+          corners.forEach((o, i) => {
+            const s1 = p.slice(), s2 = p.slice();
+            s1[ax[0]] += o[ax[0]] ? 1 : -1; s2[ax[1]] += o[ax[1]] ? 1 : -1;
+            const cr = s1.slice(); cr[ax[1]] = s2[ax[1]];
+            const a = solid(...s1), b = solid(...s2), ao = a && b ? 0 : 3 - a - b - solid(...cr);
+            aos.push(ao);
+            const v = [(c.x + o[0] - 0.5) * B, (c.y + o[1]) * B, (c.z + o[2]) * B - 3.3];
+            const k = [0.3, 0.5, 0.72, 1][ao], lit = [0, 1, 2].map(j => amb[j] * shade);
+            lamps.forEach(([lx, ly, lz, col, pow]) => { const d2 = (v[0] - lx) ** 2 + (v[1] - ly) ** 2 + (v[2] - lz) ** 2; col.forEach((cv, j) => { lit[j] += cv * pow / (1 + d2 * 2.2); }); });
+            const haze = Math.max(0, Math.min(0.55, (-v[2] - 4.5) / 9)), hz = Array.isArray(sky) ? sky : [0.45, 0.66, 0.9];
+            const em = c.t === 'lamp' || c.t === 'sea';
+            bk.pos.push(...v); bk.uv.push(i % 2, i > 1 ? 1 : 0);
+            bk.col.push(...lit.map((l, j) => em ? 0.92 : l * k * (1 - haze) + hz[j] * haze));
+          });
+          const q = aos[0] + aos[3] > aos[1] + aos[2] ? [0, 1, 3, 0, 3, 2] : [0, 1, 2, 1, 3, 2];
+          bk.idx.push(...q.map(i => base + i));
+        }));
+        Object.entries(buckets).forEach(([name, bk]) => {
+          const geo = new THREE.BufferGeometry();
+          [['position', bk.pos, 3], ['uv', bk.uv, 2], ['color', bk.col, 3]].forEach(([k, a, n]) => geo.setAttribute(k, new THREE.Float32BufferAttribute(a, n)));
+          geo.setIndex(bk.idx);
+          group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: T[name], vertexColors: true, toneMapped: false })));
+        });
+        group.visible = false; bgScene.add(group);
+        return group;
+      }
+      const flat = (parent, w, h, x, y, z, opts) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial(Object.assign({ toneMapped: false }, opts))); m.position.set(x, y, z); parent.add(m); return m; };
+      const beamTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+        for (let x = 0; x < 64; x++) { const a = Math.sin(Math.PI * x / 63) ** 2; const gr = g.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, 'rgba(255,255,255,' + a + ')'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(x, 0, 1, 64); }
+        return new THREE.CanvasTexture(c); })();
+      const beam = (p, x, color, op) => { flat(p, 0.7, 4.2, x, 2.5, -1.9, { map: beamTex, color, opacity: op, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }).rotation.z = 0.5; };
+
+      function room(wall, post, shelfT, gem, lampT, leafT, sky, lampCol) {
+        const L = [[-2.4, 3.3, -2.4, lampCol, 1.1], [2.4, 3.3, -2.4, lampCol, 1.1], [-1.6, 3.4, -3.1, [0.6, 0.8, 1], 0.7]];
+        const g = world(sky, [0.5, 0.47, 0.48], L, set => {
+          for (let x = -7; x <= 7; x++) {
+            for (let y = 0; y <= 8; y++) if (!(x >= -3 && x <= -2 && y >= 4 && y <= 5)) set(wall, x, y, 0);
+            set(post, x, 6, 1); set(post, x, 0, 1); set(wall, x, -1, 1); set(wall, x, -1, 2);
+          }
+          [-4, 4].forEach(x => { for (let y = 0; y < 6; y++) set(post, x, y, 1); set(lampT, x > 0 ? 3 : -3, 5, 1); });
+          for (let x = 2; x <= 3; x++) for (let y = 1; y <= 3; y++) set(shelfT, x, y, 1);
+          set(gem, -3, 1, 1); set(gem, -3, 2, 1); set(gem, -2, 1, 1); set(leafT, -3, 3, 1); set(leafT, 2, 4, 1); set(gem, 3, 4, 1);
+          [[-1, 5], [0, 5], [1, 5]].forEach(([x, y]) => set(post, x, y, 1));
+        });
+        flat(g, 1.3, 1.3, -1.5, 3.0, -3.25, { color: 0x7cc0f5 });
+        flat(g, 0.5, 0.18, -1.65, 3.15, -3.24, { color: 0xffffff });
+        [[-1.5, 3.0, 0.06, 1.2], [-1.5, 3.0, 1.2, 0.06]].forEach(([x, y, w, h]) => flat(g, w, h, x, y, -2.7, { color: 0x4a3020 }));
+        beam(g, -1.05, 0xfff2c8, 0.2); beam(g, -0.35, 0xfff2c8, 0.1);
+        return g;
+      }
+      const pipRoom = room('oak', 'oakLog', 'books', 'brick', 'lamp', 'leaf', 0, [1, 0.55, 0.2]);
+      const pipDiamond = room('quartz', 'brick', 'ore', 'diamond', 'sea', 'diamond', 0, [0.3, 0.8, 0.9]);
+      const pipCherry = world([0.5, 0.2, 0.36], [0.62, 0.42, 0.56], [[-1.8, 2.2, -2, [1, 0.55, 0.2], 1.8], [1.8, 2.2, -2, [1, 0.55, 0.2], 1.8]], set => {
+        for (let z = -10; z <= 3; z++) for (let x = -11; x <= 11; x++) { const pond = z > -5 && z < 0 && Math.abs(x) < 3; set(pond ? 'water' : 'grass', x, pond ? -1 : 0, z); if (z < -7) for (let y = 1; y < 2 + Math.sin(x * 0.6) * 1.5; y++) set('roof', x, y, z); }
+        [-4, 4].forEach(x => { for (let y = 0; y <= 6; y++) set('red', x, y, -6); });
+        for (let x = -5; x <= 5; x++) { if (Math.abs(x) < 5) set('red', x, 5, -6); set('red', x, 6, -6); set('roof', x, 7, -6); }
+        [-3, 3].forEach(x => { set('stone', x, 0, 2); set('stone', x, 1, 2); set('lamp', x, 2, 2); set('roof', x, 3, 2); });
+        for (let tier = 0; tier < 4; tier++) for (let x = -3 + tier; x <= 3 - tier; x++) { set('red', 7 + Math.sign(x), 2 + tier * 2, -9); set('roof', 7 + x, 3 + tier * 2, -9); }
+        [[-5, -2], [6, -3], [-8, -7]].forEach(([x, z]) => {
+          for (let y = 1; y < 6; y++) set('cherryLog', x, y, z);
+          for (let dx = -3; dx <= 3; dx++) for (let dy = -2; dy <= 2; dy++) for (let dz = -1; dz <= 1; dz++)
+            if (dx * dx / 10 + dy * dy / 5 + dz * dz / 2 < 1 && hash(dx * 5 + dy * 11 + dz * 3 + x) > 0.12) set('pink', x + dx, 6 + dy, z + dz);
+        });
+      });
+      const dusk = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 64);
+        [[0, '#1b1446'], [0.4, '#6a3585'], [0.62, '#e4698f'], [0.75, '#ffc08a']].forEach(x => gr.addColorStop(...x)); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+        const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t; })();
+      flat(pipCherry, 30, 18, 0, 3, -12, { map: dusk });
+      flat(pipCherry, 1.3, 1.3, -2.2, 5.2, -11, { color: 0xfff3d6 });
+      for (let i = 0; i < 40; i++) flat(pipCherry, 0.05, 0.05, (hash(i) - 0.5) * 14, 4.5 + hash(i + 7) * 4, -11.5, { color: 0xffffff });
+      const pipMeadow = world(1, [1, 0.97, 0.9], [], set => {
+        for (let z = -12; z <= 3; z++) for (let x = -12; x <= 12; x++) {
+          const far = z < -5, h = far ? Math.round(2.5 + Math.sin(x * 0.45) * 1.3 + Math.sin(x * 1.1 + z) * 0.6 + (-5 - z) * 0.2) : (z < -1 ? (Math.abs(x) > 2 ? 1 : 0) : 0);
+          for (let y = -1; y <= h; y++) if (y > h - 3) set(y === h ? 'grass' : 'dirt', x, y, z);
+        }
+        [[-3, -1, 2, 'leaf', 'oakLog'], [4, -3, 2, 'pink', 'cherryLog'], [-6, -5, 4, 'leaf', 'oakLog'], [1, -7, 5, 'leaf', 'oakLog']].forEach(([x, z, y0, lf, lg]) => {
+          for (let y = 0; y < y0 + 2; y++) set(lg, x, y, z);
+          for (let dx = -2; dx <= 2; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = 0; dy < 3; dy++)
+            if (Math.abs(dx) + Math.abs(dz) + dy < 4 && hash(x + dx * 7 + dy * 13 + dz) > 0.08) set(lf, x + dx, y0 + dy + 1, z + dz);
+        });
+      });
+      flat(pipMeadow, 30, 18, 0, 3, -12, { map: skyTex });
+      flat(pipMeadow, 1.1, 1.1, -2.4, 5.3, -11, { color: 0xfffbe0 });
+      const meadowClouds = [[-3, 4.9, 2.2, 0.14], [1.6, 4.3, 2.8, 0.09], [4, 5.5, 1.8, 0.12]].map(([x, y, w, sp]) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.4, 0.6), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.93, toneMapped: false }));
+        m.position.set(x, y, -10); m.userData = { x, s: sp }; pipMeadow.add(m); return m;
+      });
+      for (let i = 0; i < 14; i++) {
+        const x = (i % 2 ? 1 : -1) * (0.75 + hash(i) * 1.5), c = i % 3 ? 0xffe04a : 0xe8402c, z = -1.6 - hash(i + 5);
+        flat(pipMeadow, 0.04, 0.4, x, 0.8, z, { color: 0x2f7a25 }); flat(pipMeadow, 0.17, 0.15, x, 1.04, z, { color: c });
+      }
+      beam(pipMeadow, -1.2, 0xfff0b0, 0.16);
+      const pipGreen = new THREE.Group(); pipGreen.visible = false; bgScene.add(pipGreen);
+
+      // ---- floating particles (pure function of time) ----
+      const MOTES = 36, moteGeo = new THREE.BufferGeometry();
+      moteGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MOTES * 3), 3));
+      const moteMat = new THREE.PointsMaterial({ size: 0.04, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false });
+      const motes = new THREE.Points(moteGeo, moteMat); motes.frustumCulled = false; bgScene.add(motes);
+      function updateMotes(t, key) {
+        const fall = key === 'cherry' ? 0.22 : -0.07, p = moteGeo.attributes.position;
+        moteMat.color.set({ cherry: 0xffc0dc, diamond: 0xbffcff, meadow: 0xfff6a0 }[key] || 0xffe2ad);
+        moteMat.size = key === 'cherry' ? 0.07 : 0.035; motes.visible = key !== 'green';
+        for (let i = 0; i < MOTES; i++) {
+          const y = 0.6 + ((((hash(i + 1) * 3.6 - t * fall * (0.5 + hash(i))) % 3.6) + 3.6) % 3.6);
+          p.setXYZ(i, (hash(i + 2) - 0.5) * 4.6 + Math.sin(t * 0.6 + i) * 0.15, y, -2.4 + hash(i + 3) * 1.6);
+        }
+        p.needsUpdate = true;
+      }
+
+      // ---- background pass: depth of field, bloom, grade, vignette ----
+      const bgRT = new THREE.WebGLRenderTarget(4, 4); bgRT.texture.encoding = THREE.sRGBEncoding;
+      const postMat = new THREE.ShaderMaterial({
+        depthTest: false, depthWrite: false,
+        uniforms: { map: { value: bgRT.texture }, fx: { value: 1 }, asp: { value: 1 } },
+        vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        fragmentShader: [
+          'uniform sampler2D map; uniform float fx, asp; varying vec2 v;',
+          'void main(){ vec3 c = texture2D(map, v).rgb; if (fx > 0.5) { vec3 blur = c, bloom = vec3(0.0);',
+          'for (int i = 1; i <= 16; i++) { float f = float(i), a = f * 2.39996; vec2 d = vec2(cos(a), sin(a) * asp) * sqrt(f / 16.0);',
+          'blur += texture2D(map, v + d * 0.006).rgb; bloom += max(texture2D(map, v + d * 0.035).rgb - 0.78, 0.0); }',
+          'c = blur / 17.0 + bloom * 0.1;',
+          'float l = dot(c, vec3(0.3, 0.59, 0.11)); c = mix(vec3(l), c, 1.12); c = mix(c, c * c * (3.0 - 2.0 * c), 0.25);',
+          'c *= 1.0 - 0.45 * smoothstep(0.3, 0.8, distance(v, vec2(0.5, 0.55))); }',
+          'gl_FragColor = vec4(c, 1.0); }'].join('\n')
+      });
+      const postScene = new THREE.Scene(), postCam = new THREE.Camera();
+      postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
+      const rim = new THREE.DirectionalLight(0xffffff, 0.7); rim.position.set(-2.5, 3.5, -3); pipScene.add(rim);
+
+      const BG_PRESETS = [
+        ['room', 'Oak Room'],
+        ['diamond', 'Diamond Base'],
+        ['cherry', 'Sakura Sunset'],
+        ['meadow', 'Sunny Meadow'],
+        ['green', 'Green Screen']
+      ];
+      const BG_HEX = {
+        room: 0x88bfff,
+        diamond: 0x7dd3fc,
+        cherry: 0xfce7f3,
+        meadow: 0x60a5fa,
+        green: 0x00ff00
+      };
+      const slotBgs = ['room', 'diamond', 'cherry', 'meadow'];
+      let activeBgKey = '';
+      function applyBackground(bgKey) {
+        const key = BG_HEX[bgKey] !== undefined ? bgKey : 'room';
+        if (activeBgKey === key) return;
+        activeBgKey = key;
+        pipRoom.visible = key === 'room';
+        pipDiamond.visible = key === 'diamond';
+        pipCherry.visible = key === 'cherry';
+        pipMeadow.visible = key === 'meadow';
+        pipGreen.visible = key === 'green';
+        bgScene.background = new THREE.Color(BG_HEX[key]);
+        rim.color.set({ room: 0xffb35c, diamond: 0x6ff0ff, cherry: 0xff9ecb, meadow: 0xfff0b0, green: 0xffffff }[key]);
+        rim.intensity = key === 'green' ? 0 : 0.8; postMat.uniforms.fx.value = key === 'green' ? 0 : 1;
+      }
+
+      const pipRigs = PALETTES.map((p, idx) => {
+        const r = buildR15Rig(p, DEFAULT_IS_FEMALE[idx]);
+        r.shadow.visible = false; r.root.visible = idx === 0;
+        pipScene.add(r.root); return r;
+      });
+      const dancers = pipRigs;
+
+      const pipCcColors = pipRigs.map(r => extractDominantSkinColor(r.texture.image));
+      let lastCcSig = '';
+
+      function buildMiniPet(colorHex, darkHex) {
+        const g = new THREE.Group(), bm = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.7 }), fm = new THREE.MeshBasicMaterial({ color: darkHex });
+        const hd = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.26), bm); hd.position.y = 0.34; g.add(hd);
+        const bd = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.20, 0.11), bm); bd.position.y = 0.13; g.add(bd);
+        const fL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.16), bm); fL.position.set(-0.07, 0.03, 0.03); g.add(fL);
+        const fR = fL.clone(); fR.position.x = 0.07; g.add(fR);
+        const e1 = new THREE.Mesh(new THREE.PlaneGeometry(0.055, 0.055), fm); e1.position.set(-0.055, 0.37, 0.132); g.add(e1);
+        const e2 = e1.clone(); e2.position.x = 0.055; g.add(e2);
+        const m1 = new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.08), fm); m1.position.set(0, 0.295, 0.132); g.add(m1);
+        return g;
+      }
+      function buildPet(type) {
+        if (type === 'green') return buildMiniPet(0x22c55e, 0x052e16);
+        if (type === 'pink') return buildMiniPet(0xf472b6, 0x500724);
+        const g = new THREE.Group();
+        if (type === 'none') return g;
+        const col = { cat: 0xf59e0b, dog: 0xa16207, chick: 0xfde047, bunny: 0xf1f5f9, frog: 0x4ade80, panda: 0xf8fafc, ghost: 0xe0f2fe, pig: 0xf9a8d4, fox: 0xea580c, penguin: 0x1e293b, koala: 0x94a3b8 }[type];
+        const box = (c, w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 })); m.position.set(x, y, z || 0); g.add(m); };
+        box(col, 0.28, 0.24, 0.24, 0, 0.30);
+        if (type === 'ghost') { box(col, 0.24, 0.18, 0.18, 0, 0.11); [-0.08, 0, 0.08].forEach(x => box(col, 0.06, 0.07, 0.16, x, 0)); }
+        else { box(col, 0.18, 0.18, 0.15, 0, 0.10); [-0.07, 0.07].forEach(x => box(type === 'panda' ? 0x111827 : col, 0.08, 0.07, 0.17, x, 0.02, 0.02)); }
+        [-1, 1].forEach(k => {
+          if (type === 'cat') box(col, 0.07, 0.09, 0.06, 0.09 * k, 0.45);
+          if (type === 'dog') box(0x713f12, 0.07, 0.17, 0.08, 0.17 * k, 0.29);
+          if (type === 'bunny') box(col, 0.07, 0.22, 0.05, 0.07 * k, 0.52);
+          if (type === 'panda') { box(0x111827, 0.09, 0.09, 0.06, 0.11 * k, 0.44); box(0x111827, 0.09, 0.08, 0.01, 0.07 * k, 0.32, 0.121); }
+          if (type === 'frog') { box(col, 0.10, 0.09, 0.14, 0.08 * k, 0.45, 0.04); box(0x052e16, 0.04, 0.05, 0.01, 0.08 * k, 0.46, 0.115); }
+          if (type === 'pig') box(col, 0.08, 0.07, 0.06, 0.10 * k, 0.45);
+          if (type === 'fox') { box(col, 0.08, 0.12, 0.06, 0.09 * k, 0.47); box(0xffffff, 0.09, 0.09, 0.01, 0.08 * k, 0.24, 0.121); }
+          if (type === 'penguin') box(0xffffff, 0.09, 0.14, 0.01, 0.05 * k, 0.30, 0.121);
+          if (type === 'koala') box(col, 0.13, 0.13, 0.07, 0.17 * k, 0.42);
+          if (type !== 'frog') box(type === 'panda' ? 0xffffff : 0x111827, 0.04, 0.05, 0.01, 0.07 * k, 0.32, 0.132);
+        });
+        if (type === 'chick') box(0xf97316, 0.08, 0.05, 0.07, 0, 0.26, 0.14);
+        if (type === 'dog' || type === 'panda') box(0x111827, 0.06, 0.04, 0.03, 0, 0.26, 0.13);
+        if (type === 'pig') box(0xec4899, 0.11, 0.07, 0.04, 0, 0.26, 0.135);
+        if (type === 'fox' || type === 'koala') box(0x111827, 0.06, 0.06, 0.03, 0, 0.27, 0.135);
+        if (type === 'penguin') box(0xf97316, 0.08, 0.04, 0.07, 0, 0.27, 0.15);
+        if (type === 'frog') box(0x14532d, 0.16, 0.02, 0.01, 0, 0.25, 0.122);
+        return g;
+      }
+      const faceDefaults = i => ({ style: 'blocky', y: 6.1, blink: true, pet: i % 2 ? 'pink' : 'green' });
+      const faceCfg = pipRigs.map((r, i) => { let saved = {}; try { saved = JSON.parse(store.get('rv_face_' + i, '{}')); } catch (_) {} const d = faceDefaults(i); Object.keys(d).forEach(k => { if (saved[k] !== undefined) d[k] = saved[k]; }); return d; });
+      const petHolders = pipRigs.map(r => { const h = new THREE.Group(); r.headPivot.add(h); return h; });
+      const pipPets = [];
+      function setPet(i) {
+        if (pipPets[i]) petHolders[i].remove(pipPets[i]);
+        pipPets[i] = buildPet(faceCfg[i].pet); pipPets[i].position.set(0.02, 8.32 * U, 0.04); petHolders[i].add(pipPets[i]);
+      }
+      pipRigs.forEach((r, i) => { setPet(i); });
+
+      const pipSkinColors = PALETTES.map(p => p.skin);
+      const pipFaces = pipRigs.map(r => {
+        const fc = document.createElement('canvas'); fc.width = fc.height = 32;
+        const ft = new THREE.CanvasTexture(fc); ft.magFilter = ft.minFilter = THREE.NearestFilter; ft.generateMipmaps = false; ft.encoding = THREE.sRGBEncoding;
+        const fm = new THREE.MeshBasicMaterial({ map: ft, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false });
+        const fMesh = new THREE.Mesh(new THREE.PlaneGeometry(8 * U, 8 * U), fm); fMesh.position.set(0, 0, 4.05 * U);
+        r.head.add(fMesh);
+        return { canvas: fc, ctx: fc.getContext('2d'), tex: ft, mesh: fMesh, last: '' };
+      });
+
+      function drawFaceOverlay(idx, shape, isBlinking) {
+        const face = pipFaces[idx], c = faceCfg[idx], style = c.style, mY = c.y;
+        const lidHex = pipSkinColors[idx];
+        const blinking = isBlinking && faceCfg[idx].blink;
+        face.mesh.position.z = (overHatEl.checked ? 4.37 : 4.05) * U;
+        const sig = shape + '|' + blinking + '|' + lidHex + '|' + overHatEl.checked + '|' + style + '|' + mY;
+        if (face.last === sig) return; face.last = sig;
+        const ctx = face.ctx; ctx.clearRect(0, 0, 32, 32);
+        if (blinking) {
+          ctx.fillStyle = lidHex; ctx.fillRect(4, 16, 8, 8); ctx.fillRect(20, 16, 8, 8);
+          ctx.fillStyle = 'rgba(20,12,18,0.72)'; ctx.fillRect(4, 21, 8, 2); ctx.fillRect(20, 21, 8, 2);
+        }
+        if (style === 'none' || shape === 0) { face.tex.needsUpdate = true; return; }
+        ctx.save();
+        ctx.translate(16, Math.round(mY * 4));
+        const cy = 0, cx = 0;
+        const box = (col, x, y, w, h) => { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); };
+        const oval = (col, rx, ry) => { ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); };
+        const open = [0, 2, 3, 5, 4, 7][shape];
+        if (style === 'anime') {
+          const w = shape === 4 ? 3 : shape >= 3 ? 6 : 5;
+          ctx.fillStyle = '#3b0d18'; ctx.beginPath(); ctx.moveTo(-w, -1); ctx.lineTo(w, -1); ctx.quadraticCurveTo(0, open * 2, -w, -1); ctx.fill();
+          if (open > 3) box('#fb7185', -2, open - 3, 4, 2);
+        } else if (style === 'cat') {
+          const d = '#240b14';
+          box(d, -6, -2, 2, 2); box(d, -4, 0, 3, 2); box(d, -1, -2, 2, 2); box(d, 1, 0, 3, 2); box(d, 4, -2, 2, 2);
+          if (open > 1) { box(d, -3, 2, 6, Math.min(5, open)); box('#fb7185', -2, 2, 4, Math.max(1, Math.min(4, open - 1))); }
+        } else if (style === 'toothy') {
+          const h = open + 3, w = shape === 4 ? 6 : 9;
+          box('#240b14', -w, -3, w * 2, h); box('#f8fafc', -w + 1, -2, w * 2 - 2, 2);
+          if (h > 5) box('#f8fafc', -w + 1, h - 6, w * 2 - 2, 2);
+          for (let x = -w + 4; x < w - 1; x += 4) box('#94a3b8', x, -2, 1, 2);
+        } else if (style === 'smile') {
+          box('#240b14', -7, -2, 2, 2); box('#240b14', 5, -2, 2, 2);
+          box('#240b14', -5, 0, 10, Math.max(2, open + 1));
+          if (open > 2) { box('#f8fafc', -4, 0, 8, 2); box('#fb7185', -3, open - 1, 6, 2); }
+        } else if (style === 'tiny') {
+          box('#240b14', -2, -1, 4, Math.max(2, open));
+        } else if (style === 'fangs') {
+          box('#240b14', -6, -2, 12, open + 2); box('#f8fafc', -5, -2, 2, 3); box('#f8fafc', 3, -2, 2, 3);
+          if (open > 3) box('#f43f5e', -3, open - 2, 6, 2);
+        } else if (style === 'round') {
+          oval('#240b14', shape === 4 ? 3 : 3 + open / 2, 1 + open * 0.7);
+        } else         if (style === 'minimal') {
+          const h = shape === 1 ? 2 : shape === 2 ? 3 : shape === 4 ? 5 : 4;
+          const w = shape === 4 ? 6 : shape >= 3 ? 12 : 9;
+          ctx.fillStyle = '#1f0d16'; ctx.fillRect(Math.round(cx - w / 2), Math.round(cy - h / 2), w, h);
+        } else if (shape === 1) { ctx.fillStyle = '#240b14'; ctx.fillRect(cx - 5, cy - 1, 10, 3); }
+        else if (shape === 2) { ctx.fillStyle = '#240b14'; ctx.fillRect(cx - 6, cy - 2, 12, 5); ctx.fillStyle = '#f8fafc'; ctx.fillRect(cx - 5, cy - 2, 10, 2); }
+        else if (shape === 3) { ctx.fillStyle = '#240b14'; ctx.fillRect(cx - 7, cy - 3, 14, 8); ctx.fillStyle = '#f8fafc'; ctx.fillRect(cx - 6, cy - 3, 12, 2); ctx.fillStyle = '#fb7185'; ctx.fillRect(cx - 4, cy + 2, 8, 3); }
+        else if (shape === 4) { ctx.fillStyle = '#240b14'; ctx.fillRect(cx - 4, cy - 3, 8, 7); ctx.fillStyle = '#fb7185'; ctx.fillRect(cx - 2, cy + 1, 4, 2); }
+        else if (shape === 5) { ctx.fillStyle = '#1a060e'; ctx.fillRect(cx - 8, cy - 4, 16, 10); ctx.fillStyle = '#f8fafc'; ctx.fillRect(cx - 7, cy - 4, 14, 2); ctx.fillRect(cx - 7, cy + 4, 14, 2); ctx.fillStyle = '#f43f5e'; ctx.fillRect(cx - 4, cy + 1, 8, 3); }
+        ctx.restore();
+        face.tex.needsUpdate = true;
+      }
+
+      // ============================================================
+      // 5. VOICE STUDIO (Kokoro Free AI / ElevenLabs / OpenAI / Browser)
+      // ============================================================
+      const KOKORO_VOICES = [
+        ['am_liam', 'Liam — Young Male (Creator)'],
+        ['am_puck', 'Puck — Young Male (Energetic)'],
+        ['af_jessica', 'Jessica — Bright Young Female'],
+        ['af_sky', 'Sky — Youthful High Female'],
+        ['af_heart', 'Heart — Young Female (Natural)'],
+        ['af_bella', 'Bella — Young Female (Upbeat)'],
+        ['am_echo', 'Echo — Young Male (Light)'],
+        ['am_eric', 'Eric — Male (Friendly)'],
+        ['am_michael', 'Michael — Young Male (Casual)'],
+        ['am_fenrir', 'Fenrir — Male (Punchy)'],
+        ['af_sarah', 'Sarah — Soft Young Female'],
+        ['af_nova', 'Nova — Clear Female'],
+        ['af_kore', 'Kore — Crisp Female'],
+        ['af_aoede', 'Aoede — Female (Smooth)'],
+        ['af_river', 'River — Neutral Youthful'],
+        ['am_adam', 'Adam — Male (Narration)'],
+        ['am_onyx', 'Onyx — Deep Male'],
+        ['bf_emma', 'Emma — UK Female'],
+        ['bm_george', 'George — UK Male']
+      ];
+      const ELEVENLABS_PRESETS = [
+        ['TX3LPaxmHKxFdv7VOQHJ', 'Liam — Young Male Creator'],
+        ['jBpfuIE2acCO8z3wKNLl', 'Gigi — Animated Young Sidekick'],
+        ['cgSgspJ2msm6clMCkdW9', 'Jessica — Expressive Young Female'],
+        ['FGY2WhTYpPnrIDTdsKH5', 'Laura — Upbeat Young Female'],
+        ['bIHbv24MWmeRgasZH58o', 'Will — Relaxed Young Male'],
+        ['IKne3meq5aSn9XLyUdCD', 'Charlie — Casual Energetic Male'],
+        ['EXAVITQu4vr4xnSDxMaL', 'Sarah — Young Approachable Female'],
+        ['cjVigY5qzO86Huf0OWal', 'Eric — Friendly Conversational Male']
+      ];
+      const OPENAI_VOICES_ALL = [
+        ['ash', 'Ash — Male (Casual)'],
+        ['coral', 'Coral — Female (Bright)'],
+        ['verse', 'Verse — Male (Expressive)'],
+        ['sage', 'Sage — Female (Calm)'],
+        ['nova', 'Nova — Young Female'],
+        ['echo', 'Echo — Young Male'],
+        ['fable', 'Fable — Lively'],
+        ['onyx', 'Onyx — Deep Male'],
+        ['shimmer', 'Shimmer — Soft Female'],
+        ['alloy', 'Alloy — Neutral']
+      ];
+      const OPENAI_VOICES_CLASSIC = OPENAI_VOICES_ALL.filter(([id]) => ['nova', 'echo', 'fable', 'onyx', 'shimmer', 'alloy'].includes(id));
+
+      let currentEngine = 'kokoro';
+      let elevenVoices = [];
+      let kokoroInstance = null, kokoroLoadedKey = '';
+      const slotVoiceId = ['am_liam', 'af_jessica', 'am_puck', 'af_sky'];
+      const slotPitchSemis = [0, 0, 0, 0];
+      const slotCustomElId = ['', '', '', ''];
+      const lineAudioCache = new Map();
+
+      let scriptSegments = [];
+      let exactLineTimings = null;
+      let lipFrames = [];
+      let audioBuffer = null, audioCtx = null, activeAudioSrc = null;
+      let audioPlayStartCtxTime = 0, audioPlayStartAnimTime = 0;
+
+      function ensureAudioCtx() {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) audioCtx = new AC();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        return audioCtx;
+      }
+
+      function stopAudioPlayback() {
+        if (fxSrc) { try { fxSrc.stop(); } catch (_) {} fxSrc = null; }
+        if (activeAudioSrc) {
+          try { activeAudioSrc.stop(); activeAudioSrc.disconnect(); } catch (_) {}
+          activeAudioSrc = null;
+        }
+      }
+
+      function startAudioFrom(offsetSec) {
+        stopAudioPlayback();
+        startFx(offsetSec);
+        if (!audioBuffer) return;
+        const ctx = ensureAudioCtx();
+        if (!ctx || offsetSec >= audioBuffer.duration) return;
+        const src = ctx.createBufferSource(); src.buffer = audioBuffer; src.connect(ctx.destination);
+        src.start(0, Math.max(0, offsetSec));
+        activeAudioSrc = src;
+        audioPlayStartCtxTime = ctx.currentTime; audioPlayStartAnimTime = offsetSec;
+      }
+
+      function getBrowserVoiceList() {
+        if (!('speechSynthesis' in window)) return [];
+        const all = window.speechSynthesis.getVoices() || [];
+        return all.filter(v => v.lang && v.lang.toLowerCase().startsWith('en')).sort((a, b) => {
+          const score = v => (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('Enhanced') ? 2 : 0) + (v.localService ? 0 : 1);
+          return score(b) - score(a);
+        }).map(v => [v.name, v.name + ' (' + v.lang + ')']);
+      }
+
+      function getVoiceOptionsForEngine() {
+        if (currentEngine === 'kokoro') return KOKORO_VOICES;
+        if (currentEngine === 'openai') return oaiModelEl.value.includes('4o') ? OPENAI_VOICES_ALL : OPENAI_VOICES_CLASSIC;
+        if (currentEngine === 'elevenlabs') return elevenVoices.length ? elevenVoices : ELEVENLABS_PRESETS;
+        const bv = getBrowserVoiceList();
+        return bv.length ? bv : [['', 'Default Device Voice']];
+      }
+
+      function renderVoiceSlotsUI() {
+        const opts = getVoiceOptionsForEngine();
+        voiceSlotsContainer.innerHTML = '';
+        for (let i = 0; i < castCount; i++) {
+          const row = document.createElement('div');
+          row.className = 'flex items-center gap-1';
+
+          const badge = document.createElement('span');
+          badge.className = 'w-6 text-center text-[9.5px] font-extrabold rounded py-1 shrink-0 ' + (dancers[i].isFemale ? 'bg-pink-500/25 text-pink-200' : 'bg-sky-500/20 text-sky-200');
+          badge.textContent = '#' + (i + 1);
+
+          const sel = document.createElement('select');
+          sel.className = 'flex-1 bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[9.5px] text-slate-100 outline-none truncate min-w-0';
+          opts.forEach(([val, lbl]) => {
+            const o = document.createElement('option'); o.value = val; o.textContent = lbl; sel.appendChild(o);
+          });
+          if (opts.some(([v]) => v === slotVoiceId[i])) sel.value = slotVoiceId[i];
+          else if (opts.length) { slotVoiceId[i] = opts[i % opts.length][0]; sel.value = slotVoiceId[i]; }
+          sel.addEventListener('change', () => { slotVoiceId[i] = sel.value; });
+
+          row.appendChild(badge);
+          row.appendChild(sel);
+
+          if (currentEngine === 'elevenlabs') {
+            const idBox = document.createElement('input');
+            idBox.type = 'text'; idBox.placeholder = 'Voice ID'; idBox.value = slotCustomElId[i];
+            idBox.className = 'w-[62px] bg-slate-950 border border-slate-700 rounded px-1 py-1 text-[9px] text-slate-200 outline-none';
+            idBox.addEventListener('input', () => { slotCustomElId[i] = idBox.value.trim(); });
+            row.appendChild(idBox);
+          }
+
+          const pitchSel = document.createElement('select');
+          pitchSel.title = 'Pitch shift (semitones)';
+          pitchSel.className = 'bg-slate-950 border border-slate-700 rounded px-1 py-1 text-[9px] font-bold text-amber-200 outline-none shrink-0';
+          [-3, -2, -1, 0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5].forEach(st => {
+            const o = document.createElement('option');
+            o.value = String(st);
+            o.textContent = (st > 0 ? '+' : '') + st + 'st';
+            pitchSel.appendChild(o);
+          });
+          pitchSel.value = String(slotPitchSemis[i]);
+          pitchSel.addEventListener('change', () => { slotPitchSemis[i] = parseFloat(pitchSel.value); });
+          row.appendChild(pitchSel);
+
+          const testBtn = document.createElement('button');
+          testBtn.textContent = '▶';
+          testBtn.title = 'Test voice #' + (i + 1);
+          testBtn.className = 'px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 text-[9.5px] font-bold shrink-0';
+          testBtn.addEventListener('click', () => testSingleVoice(i, testBtn));
+          row.appendChild(testBtn);
+
+          voiceSlotsContainer.appendChild(row);
+        }
+      }
+
+      document.querySelectorAll('[data-engine]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentEngine = btn.dataset.engine;
+          document.querySelectorAll('[data-engine]').forEach(b => {
+            const on = b.dataset.engine === currentEngine;
+            b.className = on ? 'py-1 rounded bg-emerald-400 text-slate-950' : 'py-1 rounded text-slate-300';
+          });
+          $('cfg-kokoro').classList.toggle('hidden', currentEngine !== 'kokoro');
+          $('cfg-elevenlabs').classList.toggle('hidden', currentEngine !== 'elevenlabs');
+          $('cfg-openai').classList.toggle('hidden', currentEngine !== 'openai');
+          $('cfg-browser').classList.toggle('hidden', currentEngine !== 'browser');
+          genVoicesBtn.textContent = currentEngine === 'browser' ? '▶ Preview TTS' : '⚡ Gen Voices';
+          renderVoiceSlotsUI();
+        });
+      });
+
+      oaiModelEl.addEventListener('change', renderVoiceSlotsUI);
+      refreshBrowserBtn.addEventListener('click', () => { renderVoiceSlotsUI(); showToast('Refreshed device voices'); });
+      if ('speechSynthesis' in window) window.speechSynthesis.onvoiceschanged = () => { if (currentEngine === 'browser') renderVoiceSlotsUI(); };
+
+      voiceSpeedEl.addEventListener('input', () => { voiceSpeedVal.textContent = parseFloat(voiceSpeedEl.value).toFixed(2) + 'x'; });
+      voiceGapEl.addEventListener('input', () => { voiceGapVal.textContent = parseFloat(voiceGapEl.value).toFixed(2) + 's'; });
+
+      elLoadBtn.addEventListener('click', async () => {
+        const key = elKeyEl.value.trim();
+        if (!key) { showToast('Paste your ElevenLabs API key first.'); return; }
+        store.set('rv_el_key', key);
+        elLoadBtn.textContent = '...';
+        try {
+          const r = await fetch('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': key } });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          const data = await r.json();
+          elevenVoices = (data.voices || []).map(v => {
+            const lb = v.labels || {};
+            const tag = [lb.age, lb.gender].filter(Boolean).join(', ');
+            return [v.voice_id, v.name + (tag ? ' (' + tag + ')' : '')];
+          });
+          if (!elevenVoices.length) throw new Error('No voices found on account');
+          renderVoiceSlotsUI();
+          showToast('Loaded ' + elevenVoices.length + ' ElevenLabs voices!');
+        } catch (err) {
+          showToast('Load failed: ' + err.message);
+        }
+        elLoadBtn.textContent = 'Load Voices';
+      });
+
+      async function ensureKokoroLoaded() {
+        const modelId = kokoroModelEl.value.trim() || 'onnx-community/Kokoro-82M-v1.0-ONNX';
+        const device = kokoroDeviceEl.value;
+        const key = modelId + '|' + device;
+        if (kokoroInstance && kokoroLoadedKey === key) return kokoroInstance;
+        kokoroStatusEl.textContent = 'Loading kokoro-js...';
+        const mod = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');
+        const KokoroTTS = mod.KokoroTTS;
+        if (!KokoroTTS) throw new Error('kokoro-js export unavailable');
+        kokoroStatusEl.textContent = 'Downloading AI model (cached once)...';
+        kokoroInstance = await KokoroTTS.from_pretrained(modelId, {
+          dtype: 'q8',
+          device: device === 'webgpu' && navigator.gpu ? 'webgpu' : 'wasm',
+          progress_callback: info => {
+            if (info && typeof info.progress === 'number') {
+              kokoroStatusEl.textContent = 'Model: ' + Math.round(info.progress) + '%';
+            }
+          }
+        });
+        kokoroLoadedKey = key;
+        kokoroStatusEl.textContent = 'Kokoro AI ready (free & local)';
+        return kokoroInstance;
+      }
+
+      function processMonoPitchAndSpeed(srcBuf, speed = 1.0, pitchSemis = 0, targetSR = 48000) {
+        const ctx = ensureAudioCtx();
+        const ch0 = srcBuf.getChannelData(0);
+        const safeSpd = Math.max(0.75, Math.min(1.45, speed));
+        const pitchFactor = Math.pow(2, pitchSemis / 12);
+        const step = (srcBuf.sampleRate / targetSR) * pitchFactor;
+        const pitchedLen = Math.max(1, Math.floor(ch0.length / step));
+        const pitched = new Float32Array(pitchedLen);
+        for (let i = 0; i < pitchedLen; i++) {
+          const pos = i * step;
+          const idx = Math.floor(pos);
+          const frac = pos - idx;
+          const s0 = ch0[Math.min(ch0.length - 1, idx)];
+          const s1 = ch0[Math.min(ch0.length - 1, idx + 1)];
+          pitched[i] = s0 + (s1 - s0) * frac;
+        }
+
+        if (Math.abs(pitchSemis) < 0.01 && Math.abs(safeSpd - 1.0) < 0.005) {
+          const outBuf = ctx.createBuffer(1, pitchedLen, targetSR);
+          outBuf.getChannelData(0).set(pitched);
+          return outBuf;
+        }
+
+        const stretch = pitchFactor / safeSpd;
+        const outLen = Math.max(1, Math.round(pitchedLen * stretch));
+        const out = new Float32Array(outLen);
+        const winSize = 1920;
+        const hopOut = 480;
+        const hopIn = hopOut / stretch;
+        const hann = new Float32Array(winSize);
+        for (let k = 0; k < winSize; k++) hann[k] = 0.5 * (1 - Math.cos((2 * Math.PI * k) / winSize));
+
+        let outPos = 0, inPos = 0;
+        while (outPos < outLen) {
+          const i0 = Math.min(pitchedLen - 1, Math.max(0, Math.round(inPos)));
+          for (let k = 0; k < winSize; k++) {
+            const oIdx = outPos + k;
+            if (oIdx >= outLen) break;
+            const sIdx = Math.min(pitchedLen - 1, i0 + k);
+            out[oIdx] += pitched[sIdx] * hann[k] * 0.5;
+          }
+          outPos += hopOut;
+          inPos += hopIn;
+        }
+        const outBuf = ctx.createBuffer(1, outLen, targetSR);
+        outBuf.getChannelData(0).set(out);
+        return outBuf;
+      }
+
+      async function synthesizeLineToBuffer(text, slotIdx, emotion, speed) {
+        const elOverride = currentEngine === 'elevenlabs' && slotCustomElId[slotIdx];
+        const voiceId = elOverride || slotVoiceId[slotIdx];
+        const pitchSemis = slotPitchSemis[slotIdx] || 0;
+        const modelKey = currentEngine === 'kokoro' ? kokoroModelEl.value.trim() : currentEngine === 'elevenlabs' ? elModelEl.value : oaiModelEl.value;
+        const cKey = [currentEngine, modelKey, voiceId, emotion, speed.toFixed(2), pitchSemis.toFixed(1), text].join('||');
+        if (lineAudioCache.has(cKey)) return lineAudioCache.get(cKey);
+
+        const ctx = ensureAudioCtx();
+        let rawBuf = null;
+        let applyRate = 1.0;
+
+        if (currentEngine === 'kokoro') {
+          const tts = await ensureKokoroLoaded();
+          kokoroStatusEl.textContent = 'Speaking #' + (slotIdx + 1) + '...';
+          const out = await tts.generate(text, { voice: voiceId, speed });
+          if (!out || !out.audio || !out.sampling_rate) throw new Error('Kokoro returned empty audio');
+          rawBuf = ctx.createBuffer(1, out.audio.length, out.sampling_rate);
+          rawBuf.getChannelData(0).set(out.audio);
+          kokoroStatusEl.textContent = 'Kokoro AI ready';
+        } else if (currentEngine === 'elevenlabs') {
+          const key = elKeyEl.value.trim();
+          if (!key) throw new Error('Paste your ElevenLabs API key first.');
+          store.set('rv_el_key', key);
+          const stab = emotion === 'scared' ? 0.24 : emotion === 'hype' ? 0.28 : emotion === 'happy' ? 0.35 : emotion === 'sad' ? 0.60 : 0.42;
+          const resp = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(voiceId), {
+            method: 'POST',
+            headers: { 'xi-api-key': key, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' },
+            body: JSON.stringify({
+              text,
+              model_id: elModelEl.value || 'eleven_multilingual_v2',
+              voice_settings: { stability: stab, similarity_boost: 0.78, style: 0.45 }
+            })
+          });
+          if (!resp.ok) throw new Error('ElevenLabs HTTP ' + resp.status + ' — check key/voice ID');
+          rawBuf = await ctx.decodeAudioData(await resp.arrayBuffer());
+          applyRate = speed;
+        } else if (currentEngine === 'openai') {
+          const key = oaiKeyEl.value.trim();
+          if (!key) throw new Error('Paste your OpenAI API key first.');
+          store.set('rv_oai_key', key);
+          const model = oaiModelEl.value;
+          const payload = { model, input: text, voice: voiceId, response_format: 'mp3', speed };
+          if (model.includes('4o')) {
+            const mood = {
+              hype: 'Very excited, upbeat, punchy Minecraft creator energy.',
+              scared: 'Panicked, shocked, wide-eyed nervous cartoon energy.',
+              happy: 'Cheerful, laughing, enthusiastic tone.',
+              sad: 'Downcast, dramatic disappointed tone.'
+            }[emotion] || 'Casual, expressive, high-energy gaming YouTuber.';
+            payload.instructions = 'Speak like a young Minecraft YouTuber talking fast to camera. ' + mood;
+          }
+          const resp = await fetch('https://api.openai.com/v1/audio/speech', {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (!resp.ok) throw new Error('OpenAI HTTP ' + resp.status + ' — check key/model');
+          rawBuf = await ctx.decodeAudioData(await resp.arrayBuffer());
+        } else {
+          throw new Error('Switch to Free AI, 11Labs, or OpenAI to bake audio.');
+        }
+
+        const norm = processMonoPitchAndSpeed(rawBuf, applyRate, pitchSemis, 48000);
+        lineAudioCache.set(cKey, norm);
+        return norm;
+      }
+
+      async function testSingleVoice(slotIdx, btnEl) {
+        if (currentEngine === 'browser') {
+          if (!('speechSynthesis' in window)) { showToast('Browser TTS unavailable'); return; }
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance("Yo, copy my RAINBOW creeper tower!");
+          const chosen = window.speechSynthesis.getVoices().find(v => v.name === slotVoiceId[slotIdx]);
+          if (chosen) u.voice = chosen;
+          u.rate = parseFloat(voiceSpeedEl.value);
+          u.pitch = Math.max(0.5, Math.min(2.0, 1 + (slotPitchSemis[slotIdx] || 0) * 0.08));
+          window.speechSynthesis.speak(u);
+          return;
+        }
+        const orig = btnEl.textContent;
+        btnEl.textContent = '…'; btnEl.disabled = true;
+        try {
+          const sample = slotIdx % 2 === 0 ? "Bro, copy my RAINBOW creeper tower!" : "Red creeper, orange creeper, green creeper!";
+          const buf = await synthesizeLineToBuffer(sample, slotIdx, 'hype', parseFloat(voiceSpeedEl.value));
+          const ctx = ensureAudioCtx();
+          const s = ctx.createBufferSource(); s.buffer = buf; s.connect(ctx.destination); s.start(0);
+        } catch (err) {
+          showToast('Voice test failed: ' + err.message, 3400);
+        }
+        btnEl.textContent = orig; btnEl.disabled = false;
+      }
+
+      function stitchMonoBuffers(buffers, gapSec, sr = 48000) {
+        const gapSamples = Math.round(gapSec * sr);
+        let total = 0;
+        const timings = [];
+        buffers.forEach((b, i) => {
+          const start = total / sr;
+          total += b.length;
+          const end = total / sr;
+          timings.push({ start, end });
+          if (i < buffers.length - 1) total += gapSamples;
+        });
+        const ctx = ensureAudioCtx();
+        const master = ctx.createBuffer(1, Math.max(1, total), sr);
+        const dest = master.getChannelData(0);
+        let offset = 0;
+        buffers.forEach((b, i) => {
+          dest.set(b.getChannelData(0), offset);
+          offset += b.length + (i < buffers.length - 1 ? gapSamples : 0);
+        });
+        return { master, timings };
+      }
+
+      function encodeWav(buffer) {
+        const ch = buffer.numberOfChannels, sr = buffer.sampleRate, len = buffer.length;
+        const align = ch * 2, dataSize = len * align;
+        const ab = new ArrayBuffer(44 + dataSize), v = new DataView(ab);
+        const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+        ws(0, 'RIFF'); v.setUint32(4, 36 + dataSize, true); ws(8, 'WAVE');
+        ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+        v.setUint16(22, ch, true); v.setUint32(24, sr, true);
+        v.setUint32(28, sr * align, true); v.setUint16(32, align, true);
+        v.setUint16(34, 16, true); ws(36, 'data'); v.setUint32(40, dataSize, true);
+        let off = 44;
+        for (let i = 0; i < len; i++) {
+          for (let c = 0; c < ch; c++) {
+            const s = Math.max(-1, Math.min(1, buffer.getChannelData(c)[i]));
+            v.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7FFF, true); off += 2;
+          }
+        }
+        return new Blob([ab], { type: 'audio/wav' });
+      }
+
+      dlWavBtn.addEventListener('click', () => {
+        if (!audioBuffer) return;
+        const blob = encodeWav(audioBuffer);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'reel_dialogue_48k.wav';
+        a.click();
+        showToast('Saved reel_dialogue_48k.wav');
+      });
+
+      function parseTimecode(str) {
+        if (!str) return null;
+        if (str.includes(':')) { const p = str.split(':').map(Number); return p.length === 2 ? p[0] * 60 + p[1] : null; }
+        const n = parseFloat(str); return Number.isFinite(n) ? n : null;
+      }
+
+      function parseScriptLines(rawText) {
+        const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const out = [];
+        lines.forEach((line, idx) => {
+          let action = null; let rest = line.replace(ACT_RE, (m, a) => { action = a.toLowerCase(); return ''; }).trim(), explicitStart = null, speaker = idx % 2, emotion = 'neutral';
+          const tc = rest.match(/^(\d+(?::\d+(?:\.\d+)?)?|\d+\.\d+)\s+/);
+          if (tc) { explicitStart = parseTimecode(tc[1]); rest = rest.slice(tc[0].length); }
+          const sp = rest.match(/^#?([1-4])\s*(?:\[(\w+)\])?\s*:\s*/);
+          if (sp) {
+            speaker = Math.max(0, Math.min(3, parseInt(sp[1], 10) - 1));
+            if (sp[2]) emotion = sp[2].toLowerCase();
+            rest = rest.slice(sp[0].length);
+          } else {
+            const em = rest.match(/^\[(\w+)\]\s*/);
+            if (em) { emotion = em[1].toLowerCase(); rest = rest.slice(em[0].length); }
+          }
+          if (rest.trim()) {
+            const text = rest.trim();
+            const estDur = Math.max(1.0, text.split(/\s+/).length * 0.30 + (text.match(/[.!?]/g) || []).length * 0.3 + (text.match(/[,;]/g) || []).length * 0.14);
+            out.push({ explicitStart, speaker, emotion, text, estDur, action });
+          }
+        });
+        return out;
+      }
+
+      function analyzeAudioBuffer(buffer) {
+        const sr = buffer.sampleRate, totalFrames = Math.ceil(buffer.duration * 60);
+        const ch0 = buffer.getChannelData(0), ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : null;
+        const win = Math.max(1, Math.floor(sr / 60));
+        const rawRms = new Float32Array(totalFrames), rawZcr = new Float32Array(totalFrames);
+        for (let f = 0; f < totalFrames; f++) {
+          const s0 = f * win, s1 = Math.min(ch0.length, s0 + win);
+          let sumSq = 0, zc = 0, prev = 0;
+          for (let i = s0; i < s1; i++) {
+            const v = ch1 ? 0.5 * (ch0[i] + ch1[i]) : ch0[i];
+            sumSq += v * v;
+            if (i > s0 && ((v >= 0 && prev < 0) || (v < 0 && prev >= 0))) zc++;
+            prev = v;
+          }
+          const cnt = Math.max(1, s1 - s0);
+          rawRms[f] = Math.sqrt(sumSq / cnt); rawZcr[f] = zc / cnt;
+        }
+        const active = []; for (let i = 0; i < totalFrames; i++) if (rawRms[i] > 0.01) active.push(rawRms[i]);
+        active.sort((a, b) => a - b);
+        const ref = active.length ? Math.max(0.05, active[Math.floor(active.length * 0.94)]) : 0.25;
+        const out = []; let smooth = 0;
+        for (let f = 0; f < totalFrames; f++) {
+          const target = Math.min(1.2, rawRms[f] / ref);
+          smooth += (target - smooth) * (target > smooth ? 0.58 : 0.34);
+          let shape = 0;
+          if (smooth < 0.08) shape = 0;
+          else if (smooth < 0.26) shape = 1;
+          else if (smooth < 0.62) shape = rawZcr[f] < 0.075 ? 4 : 2;
+          else shape = smooth > 0.95 ? 5 : 3;
+          out.push({ rms: smooth, zcr: rawZcr[f], shape });
+        }
+        return out;
+      }
+
+      function findNearestPause(targetSec, minSec, maxSec) {
+        if (!lipFrames.length) return targetSec;
+        const center = Math.round(targetSec * 60);
+        const lo = Math.max(Math.round(minSec * 60), center - 36);
+        const hi = Math.min(Math.round(maxSec * 60), center + 36);
+        let bestF = center, bestV = Infinity;
+        for (let f = lo; f <= hi; f++) {
+          const v = lipFrames[f] ? lipFrames[f].rms : 1;
+          if (v < bestV) { bestV = v; bestF = f; }
+        }
+        return bestV < 0.20 ? bestF / 60 : targetSec;
+      }
+
+      // ---- TAP TO SWITCH SPEAKERS ----
+      function setLineSpeaker(line, n) {
+        const m = line.trim().match(/^((?:\d+(?::\d+(?:\.\d+)?)?|\d+\.\d+)\s+)?(?:#?[1-4]\s*(\[\w+\])?\s*:\s*|(\[\w+\])\s*)?([\s\S]*)$/);
+        const emo = m[2] || m[3];
+        return (m[1] || '') + '#' + (n + 1) + (emo ? ' ' + emo : '') + ': ' + m[4];
+      }
+      let lineList = null;
+      function renderLines() {
+        if (!lineList) {
+          lineList = document.createElement('div');
+          lineList.style.cssText = 'max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin:6px 0;flex-shrink:0';
+          scriptBox.insertAdjacentElement('afterend', lineList);
+        }
+        const top = lineList.scrollTop;
+        lineList.textContent = '';
+        if (castCount < 2) return;
+        const colors = ['#38bdf8', '#f472b6', '#34d399', '#fbbf24'];
+        let n = -1;
+        scriptBox.value.split('\n').forEach((raw, row) => {
+          const p = parseScriptLines(raw)[0]; if (!p) return;
+          const i = ++n;
+          // same rule the parser uses when a line has no number
+          const tagged = /^\s*(?:[\d.:]+\s+)?#?[1-4]\s*(?:\[\w+\])?\s*:/.test(raw);
+          const who = (tagged ? p.speaker : i % 2) % castCount;
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.style.cssText = 'display:flex;align-items:center;gap:10px;min-height:44px;flex-shrink:0;text-align:left;padding:4px 8px;border-radius:10px;background:rgba(255,255,255,.06);color:#fff;font-size:12px';
+          const tag = document.createElement('span');
+          tag.textContent = '#' + (who + 1);
+          tag.style.cssText = 'background:' + colors[who] + ';color:#000;font-weight:800;border-radius:8px;padding:6px 10px';
+          const txt = document.createElement('span'); txt.textContent = p.text;
+          b.append(tag, txt);
+          b.addEventListener('click', () => {
+            const all = scriptBox.value.split('\n');
+            // number every line first, so changing one never shifts the others
+            let k = -1;
+            all.forEach((l, r) => {
+              const q = parseScriptLines(l)[0]; if (!q) return;
+              k++;
+              const has = /^\s*(?:[\d.:]+\s+)?#?[1-4]\s*(?:\[\w+\])?\s*:/.test(l);
+              const cur = (has ? q.speaker : k % 2) % castCount;
+              all[r] = setLineSpeaker(l, r === row ? (cur + 1) % castCount : cur);
+            });
+            scriptBox.value = all.join('\n');
+            scriptChanged();
+          });
+          lineList.appendChild(b);
+        });
+        lineList.scrollTop = top;
+      }
+
+      function rebuildTalkTimeline() {
+        queueMicrotask(renderLines);
+        if (exactLineTimings && audioBuffer) {
+          TOTAL_DURATION = Math.min(60.0, Math.max(1.5, audioBuffer.duration));
+          scrubber.max = TOTAL_DURATION.toFixed(2);
+          lipFrames = analyzeAudioBuffer(audioBuffer);
+          scriptSegments = exactLineTimings.slice();
+          if (animTime > TOTAL_DURATION) animTime = 0;
+          return;
+        }
+        const parsed = parseScriptLines(scriptBox.value);
+        scriptSegments = [];
+        if (audioBuffer) {
+          TOTAL_DURATION = Math.min(60.0, Math.max(2.0, audioBuffer.duration));
+          lipFrames = analyzeAudioBuffer(audioBuffer);
+        } else {
+          lipFrames = [];
+          const estTotal = parsed.reduce((acc, s) => acc + s.estDur, 0);
+          TOTAL_DURATION = parsed.length ? Math.min(60.0, Math.max(6.0, estTotal + 0.5)) : 30.0;
+        }
+        scrubber.max = TOTAL_DURATION.toFixed(2);
+        if (animTime > TOTAL_DURATION) animTime = 0;
+        if (!parsed.length) {
+          // No script: treat each stretch of speech (split at pauses) as a line so gestures still play.
+          if (audioBuffer) {
+            let from = -1, last = -1;
+            const push = () => {
+              if (from < 0) return;
+              scriptSegments.push({ start: from / 60, end: Math.min(TOTAL_DURATION, (last + 1) / 60), get speaker() { return selectedSlot % castCount; }, emotion: 'neutral', text: '' });
+              from = -1;
+            };
+            lipFrames.forEach((fr, f) => {
+              if (f / 60 >= TOTAL_DURATION || fr.rms <= 0.08) return;
+              if (from >= 0 && f - last > 21) push();
+              if (from < 0) from = f;
+              last = f;
+            });
+            push();
+          }
+          return;
+        }
+        const estSum = parsed.reduce((acc, s) => acc + s.estDur, 0) || 1;
+        let cursor = 0;
+        for (let i = 0; i < parsed.length; i++) {
+          const item = parsed[i];
+          let start = item.explicitStart !== null ? item.explicitStart : cursor;
+          let dur = audioBuffer ? (item.estDur / estSum) * TOTAL_DURATION : item.estDur;
+          let end = i === parsed.length - 1 ? TOTAL_DURATION : Math.min(TOTAL_DURATION, start + dur);
+          if (audioBuffer && item.explicitStart === null && i > 0) {
+            start = findNearestPause(start, scriptSegments[i - 1].start + 0.4, end - 0.3);
+            scriptSegments[i - 1].end = start;
+          }
+          scriptSegments.push({ start, end, speaker: item.speaker, emotion: item.emotion, text: item.text, action: item.action });
+          cursor = end;
+        }
+        if (!audioBuffer) {
+          const totalFrames = Math.ceil(TOTAL_DURATION * 60);
+          lipFrames = Array.from({ length: totalFrames }, () => ({ rms: 0, zcr: 0, shape: 0 }));
+          scriptSegments.forEach(seg => {
+            const dur = Math.max(0.4, seg.end - seg.start - 0.16), chars = seg.text.replace(/\s+/g, ''), cnt = Math.max(1, chars.length);
+            for (let i = 0; i < cnt; i++) {
+              const ch = chars[i].toLowerCase();
+              let shape = 1, rms = 0.45;
+              if ('mbp'.includes(ch)) { shape = 0; rms = 0.08; }
+              else if ('ou'.includes(ch)) { shape = 4; rms = 0.72; }
+              else if ('ae'.includes(ch)) { shape = seg.emotion === 'scared' ? 5 : 3; rms = 0.88; }
+              else if ('iy'.includes(ch)) { shape = 2; rms = 0.65; }
+              else if (',.!?'.includes(ch)) { shape = 0; rms = 0; }
+              const f0 = Math.max(0, Math.floor((seg.start + (i / cnt) * dur) * 60));
+              const f1 = Math.min(totalFrames, Math.ceil((seg.start + ((i + 1) / cnt) * dur) * 60));
+              for (let f = f0; f < f1; f++) lipFrames[f] = { rms, zcr: 0.05, shape };
+            }
+          });
+        }
+      }
+
+      genVoicesBtn.addEventListener('click', async () => {
+        const lines = parseScriptLines(scriptBox.value);
+        if (!lines.length) { showToast('Write at least one script line first.'); return; }
+
+        if (currentEngine === 'browser') {
+          if (!('speechSynthesis' in window)) { showToast('Browser TTS unavailable.'); return; }
+          window.speechSynthesis.cancel();
+          exactLineTimings = null; rebuildTalkTimeline();
+          animTime = 0; setPlaying(true);
+          const allV = window.speechSynthesis.getVoices();
+          lines.forEach(ln => {
+            const slotIdx = ln.speaker % castCount;
+            const u = new SpeechSynthesisUtterance(ln.text);
+            const v = allV.find(x => x.name === slotVoiceId[slotIdx]);
+            if (v) u.voice = v;
+            u.rate = parseFloat(voiceSpeedEl.value) * (ln.emotion === 'hype' || ln.emotion === 'scared' ? 1.08 : 1);
+            u.pitch = Math.max(0.5, Math.min(2.0, 1 + (slotPitchSemis[slotIdx] || 0) * 0.08));
+            window.speechSynthesis.speak(u);
+          });
+          showToast('Previewing browser TTS (use Free AI / API to bake into MP4)', 3200);
+          return;
+        }
+
+        const speed = parseFloat(voiceSpeedEl.value);
+        const gap = parseFloat(voiceGapEl.value);
+        genVoicesBtn.disabled = true;
+        try {
+          stopAudioPlayback();
+          const bufs = [];
+          for (let i = 0; i < lines.length; i++) {
+            genVoicesBtn.textContent = 'Line ' + (i + 1) + '/' + lines.length + '…';
+            const b = await synthesizeLineToBuffer(lines[i].text, lines[i].speaker % castCount, lines[i].emotion, speed);
+            bufs.push(b);
+          }
+          const { master, timings } = stitchMonoBuffers(bufs, gap, 48000);
+          audioBuffer = master;
+          exactLineTimings = lines.map((ln, idx) => ({
+            start: timings[idx].start,
+            end: timings[idx].end + (idx < lines.length - 1 ? gap : 0),
+            speaker: ln.speaker,
+            emotion: ln.emotion,
+            text: ln.text, action: ln.action
+          }));
+          rebuildTalkTimeline();
+          audioLabel.textContent = 'AI Ready';
+          clearAudioBtn.classList.remove('hidden');
+          dlWavBtn.classList.remove('hidden');
+          animTime = 0;
+          setPlaying(true);
+          showToast('Generated ' + lines.length + ' lines (' + master.duration.toFixed(1) + 's) — exact cuts synced!');
+        } catch (err) {
+          showToast('Voice error: ' + err.message, 4200);
+        }
+        genVoicesBtn.disabled = false;
+        genVoicesBtn.textContent = '⚡ Gen Voices';
+      });
+
+      audioInput.addEventListener('change', async e => {
+        const file = e.target.files && e.target.files[0]; if (!file) return;
+        try {
+          stopAudioPlayback();
+          const ctx = ensureAudioCtx();
+          audioBuffer = await ctx.decodeAudioData(await file.arrayBuffer());
+          exactLineTimings = null;
+          audioLabel.textContent = file.name.slice(0, 12);
+          clearAudioBtn.classList.remove('hidden');
+          dlWavBtn.classList.remove('hidden');
+          animTime = 0; rebuildTalkTimeline();
+          showToast('Uploaded ' + audioBuffer.duration.toFixed(1) + 's audio!');
+        } catch (err) { showToast('Decode error: ' + err.message); }
+      });
+
+      // ---- AUTO CAPTIONS (Whisper base.en, runs in the browser) ----
+      let asrPipe = null;
+      const asrBtn = $('asr-btn');
+      asrBtn.addEventListener('click', async () => {
+        if (!audioBuffer) { showToast('Upload an MP3 first.'); return; }
+        const source = audioBuffer;
+        asrBtn.disabled = true;
+        try {
+          if (!asrPipe) {
+            asrBtn.textContent = 'Loading…';
+            const tf = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.6.1/dist/transformers.min.js');
+            asrPipe = await tf.pipeline('automatic-speech-recognition', 'onnx-community/whisper-base.en_timestamped', { dtype: 'q8', device: 'wasm' });
+          }
+          asrBtn.textContent = 'Listening…';
+          const off = new OfflineAudioContext(1, Math.ceil(Math.min(60, source.duration) * 16000), 16000);
+          const src = off.createBufferSource(); src.buffer = source; src.connect(off.destination); src.start();
+          const pcm = (await off.startRendering()).getChannelData(0);
+          const res = await asrPipe(pcm, { return_timestamps: 'word', chunk_length_s: 29, stride_length_s: 5 });
+          if (audioBuffer !== source) return; // audio changed while we were working
+          const dur = Math.min(60, source.duration);
+          const words = (res.chunks || []).map(c => ({ w: c.text.trim().replace(/[\[\]]/g, ''), a: c.timestamp[0], b: c.timestamp[1] == null ? dur : c.timestamp[1] })).filter(x => x.w);
+          if (!words.length) { showToast('No speech found.'); return; }
+          const lines = [];
+          let cur = [];
+          words.forEach((x, i) => {
+            cur.push(x);
+            const next = words[i + 1];
+            if (!next || /[.!?]$/.test(x.w) || next.a - x.b > 0.6 || cur.length >= 12) { lines.push(cur); cur = []; }
+          });
+          const spk = selectedSlot % castCount;
+          exactLineTimings = lines.map((l, i) => ({
+            start: l[0].a,
+            end: i < lines.length - 1 ? lines[i + 1][0].a : dur,
+            speaker: spk, emotion: 'neutral', action: null, asr: true,
+            text: l.map(x => x.w).join(' '),
+            wordTimes: l.map(x => x.a)
+          }));
+          scriptBox.value = exactLineTimings.map(x => '#' + (spk + 1) + ': ' + x.text).join('\n');
+          rebuildTalkTimeline(); redirect();
+          showToast('Captions ready. Proofread them in the script box.', 4000);
+        } catch (err) {
+          showToast('Caption error: ' + err.message, 5000);
+        } finally {
+          asrBtn.disabled = false; asrBtn.textContent = 'Auto CC';
+        }
+      });
+
+      clearAudioBtn.addEventListener('click', () => {
+        stopAudioPlayback(); audioBuffer = null; exactLineTimings = null;
+        audioInput.value = ''; audioLabel.textContent = '↑ Audio';
+        clearAudioBtn.classList.add('hidden'); dlWavBtn.classList.add('hidden');
+        rebuildTalkTimeline(); showToast('Audio cleared');
+      });
+
+      // ============================================================
+      // 6. CAST, GENDER, PER-SUBJECT BACKGROUNDS, SKIN UPLOAD & PHYSICS
+      // ============================================================
+      let castCount = 2, selectedSlot = 0;
+      const castBtns = document.querySelectorAll('[data-cast]');
+      const genderBtns = document.querySelectorAll('[data-gender-idx]');
+
+      function renderBgSlotsUI() {
+        if (!bgSlotsRow) return;
+        bgSlotsRow.innerHTML = '';
+        bgSlotsRow.className = castCount === 1 ? 'grid grid-cols-1 gap-1' : 'grid grid-cols-2 gap-1';
+        for (let i = 0; i < castCount; i++) {
+          const wrap = document.createElement('label');
+          wrap.className = 'flex items-center gap-1 bg-slate-800/90 border border-slate-700 rounded-lg px-1.5 py-1 text-[9.5px] font-bold min-w-0';
+          const badge = document.createElement('span');
+          badge.className = 'shrink-0 font-extrabold ' + (dancers[i].isFemale ? 'text-pink-300' : 'text-sky-300');
+          badge.textContent = '#' + (i + 1) + ' BG';
+          const sel = document.createElement('select');
+          sel.className = 'flex-1 bg-transparent text-slate-100 outline-none truncate min-w-0 text-[9.5px] font-bold cursor-pointer';
+          BG_PRESETS.forEach(([val, lbl]) => {
+            const o = document.createElement('option');
+            o.value = val;
+            o.textContent = lbl;
+            o.className = 'bg-slate-900 text-slate-100';
+            sel.appendChild(o);
+          });
+          sel.value = slotBgs[i] || 'room';
+          sel.addEventListener('change', () => {
+            slotBgs[i] = sel.value;
+            activeBgKey = '';
+            stepSimulation(0);
+            const lbl = (BG_PRESETS.find(([v]) => v === sel.value) || ['', sel.value])[1];
+            showToast('#' + (i + 1) + ' background → ' + lbl);
+          });
+          wrap.appendChild(badge);
+          wrap.appendChild(sel);
+          bgSlotsRow.appendChild(wrap);
+        }
+      }
+
+      function sampleFaceSkinHex(img) {
+        try {
+          const c = document.createElement('canvas'); c.width = c.height = 64;
+          const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+          let r = 0, gr = 0, b = 0, cnt = 0;
+          [[11, 13], [12, 13], [10, 14], [13, 14], [11, 12], [12, 12]].forEach(([x, y]) => {
+            const d = g.getImageData(x, y, 1, 1).data;
+            if (d[3] > 180) { r += d[0]; gr += d[1]; b += d[2]; cnt++; }
+          });
+          if (!cnt) return null;
+          const h = n => Math.round(n / cnt).toString(16).padStart(2, '0');
+          return '#' + h(r) + h(gr) + h(b);
+        } catch (_) { return null; }
+      }
+
+      function resetBustPhysics(rig) {
+        const p = rig.physics;
+        p.y = p.vy = p.x = p.vx = p.z = p.vz = p.rx = p.vrx = p.ry = p.vry = 0;
+        p.lastWorldY = p.lastWorldX = p.lastWorldZ = null; p.lastVy = p.lastVx = p.lastVz = 0;
+        p.lastPitch = p.lastYaw = p.lastRoll = p.lastVPitch = p.lastVYaw = p.lastVRoll = 0;
+        p.hx = p.vhx = p.hy = p.vhy = p.hz = p.vhz = 0;
+        p.armY = p.varmY = p.armZ = p.varmZ = 0;
+        p.py = p.vpy = p.px = p.vpx = p.pz = p.vpz = p.prx = p.vprx = p.prz = p.vprz = 0;
+        p.lastHeadX = p.lastHeadY = p.lastHeadZ = null; p.lastHeadVx = p.lastHeadVy = p.lastHeadVz = 0;
+        p.lastBoomSeg = null;
+        rig.bustBone.position.copy(rig.bustRestPos); rig.bustBone.rotation.set(0, 0, 0); rig.bustBone.scale.set(1, 1, 1);
+      }
+
+      const _cWP = new THREE.Vector3(), _cWQ = new THREE.Quaternion(), _cWA = new THREE.Vector3(), _cLA = new THREE.Vector3();
+      const _hWP = new THREE.Vector3(), _hWQ = new THREE.Quaternion(), _hWA = new THREE.Vector3(), _hLA = new THREE.Vector3();
+      function updateRigPhysics(rig, pet, dt, breath, sg, u) {
+        rig.fWaistBone.rotation.copy(rig.waistPivot.rotation);
+        rig.fChestBone.rotation.copy(rig.chestPivot.rotation);
+        if (!rig.root.visible) return;
+        const p = rig.physics;
+        rig.chestPivot.getWorldPosition(_cWP);
+        rig.headPivot.getWorldPosition(_hWP);
+        const curPitch = rig.waistPivot.rotation.x + rig.chestPivot.rotation.x;
+        const curYaw = rig.waistPivot.rotation.y + rig.chestPivot.rotation.y;
+        const curRoll = rig.waistPivot.rotation.z + rig.chestPivot.rotation.z;
+
+        if (p.lastWorldY === null || dt <= 0 || dt > 0.1) {
+          p.lastWorldY = _cWP.y; p.lastWorldX = _cWP.x; p.lastWorldZ = _cWP.z; p.lastVy = p.lastVx = p.lastVz = 0;
+          p.lastPitch = curPitch; p.lastYaw = curYaw; p.lastRoll = curRoll; p.lastVPitch = p.lastVYaw = p.lastVRoll = 0;
+          p.lastHeadX = _hWP.x; p.lastHeadY = _hWP.y; p.lastHeadZ = _hWP.z; p.lastHeadVx = p.lastHeadVy = p.lastHeadVz = 0;
+          if (dt === 0) {
+            rig.bustBone.position.copy(rig.bustRestPos); rig.bustBone.rotation.set(0, 0, 0); rig.bustBone.scale.set(1, 1, 1);
+            if (pet) { pet.position.set(0.02, 8.32 * U, 0.04); pet.rotation.set(0, pet.rotation.y, 0); pet.scale.set(1, 1, 1); }
+          }
+          return;
+        }
+
+        const sDt = Math.max(1 / 240, Math.min(0.05, dt));
+        const vyW = (_cWP.y - p.lastWorldY) / sDt, vxW = (_cWP.x - p.lastWorldX) / sDt, vzW = (_cWP.z - p.lastWorldZ) / sDt;
+        const ay = THREE.MathUtils.clamp((vyW - p.lastVy) / sDt, -36, 36);
+        const ax = THREE.MathUtils.clamp((vxW - p.lastVx) / sDt, -36, 36);
+        const az = THREE.MathUtils.clamp((vzW - p.lastVz) / sDt, -36, 36);
+        p.lastWorldY = _cWP.y; p.lastWorldX = _cWP.x; p.lastWorldZ = _cWP.z; p.lastVy = vyW; p.lastVx = vxW; p.lastVz = vzW;
+
+        const vPitch = (curPitch - p.lastPitch) / sDt, vYaw = (curYaw - p.lastYaw) / sDt, vRoll = (curRoll - p.lastRoll) / sDt;
+        const aPitch = THREE.MathUtils.clamp((vPitch - p.lastVPitch) / sDt, -45, 45);
+        const aYaw = THREE.MathUtils.clamp((vYaw - p.lastVYaw) / sDt, -45, 45);
+        const aRoll = THREE.MathUtils.clamp((vRoll - p.lastVRoll) / sDt, -45, 45);
+        p.lastPitch = curPitch; p.lastYaw = curYaw; p.lastRoll = curRoll;
+        p.lastVPitch = vPitch; p.lastVYaw = vYaw; p.lastVRoll = vRoll;
+
+        _cWA.set(ax, ay, az);
+        rig.chestPivot.getWorldQuaternion(_cWQ).invert();
+        _cLA.copy(_cWA).applyQuaternion(_cWQ);
+
+        // Head world acceleration for pet spring
+        if (p.lastHeadY === null) { p.lastHeadX = _hWP.x; p.lastHeadY = _hWP.y; p.lastHeadZ = _hWP.z; }
+        const hVx = (_hWP.x - p.lastHeadX) / sDt, hVy = (_hWP.y - p.lastHeadY) / sDt, hVz = (_hWP.z - p.lastHeadZ) / sDt;
+        const hAx = THREE.MathUtils.clamp((hVx - p.lastHeadVx) / sDt, -40, 40);
+        const hAy = THREE.MathUtils.clamp((hVy - p.lastHeadVy) / sDt, -40, 40);
+        const hAz = THREE.MathUtils.clamp((hVz - p.lastHeadVz) / sDt, -40, 40);
+        p.lastHeadX = _hWP.x; p.lastHeadY = _hWP.y; p.lastHeadZ = _hWP.z;
+        p.lastHeadVx = hVx; p.lastHeadVy = hVy; p.lastHeadVz = hVz;
+        _hWA.set(hAx, hAy, hAz);
+        rig.headPivot.getWorldQuaternion(_hWQ).invert();
+        _hLA.copy(_hWA).applyQuaternion(_hWQ);
+
+        // Blast impulse when TNT explodes
+        if (sg && sg.cue === 'tnt' && u >= BOOM && p.lastBoomSeg !== sg) {
+          p.lastBoomSeg = sg;
+          p.vy += 0.42; p.vz -= 0.25; p.vrx -= 1.8;
+          p.vhx -= 2.2; p.vhy += 1.4;
+          p.vpy += 0.55; p.vprx -= 2.6;
+          p.varmY += 2.4;
+        } else if (!sg || sg.cue !== 'tnt') {
+          p.lastBoomSeg = null;
+        }
+
+        const steps = sDt > 0.02 ? 3 : 2, h = sDt / steps;
+        for (let s = 0; s < steps; s++) {
+          // 1. Head & arm follow-through springs (all characters)
+          p.vhx += (-95 * p.hx - 7.8 * p.vhx + _cLA.y * 0.34 - _cLA.z * 0.28 + aPitch * 0.04) * h;
+          p.hx = THREE.MathUtils.clamp(p.hx + p.vhx * h, -0.18, 0.18);
+          p.vhy += (-95 * p.hy - 8.2 * p.vhy - aYaw * 0.05) * h;
+          p.hy = THREE.MathUtils.clamp(p.hy + p.vhy * h, -0.16, 0.16);
+          p.vhz += (-90 * p.hz - 7.6 * p.vhz + _cLA.x * 0.32 - aRoll * 0.04) * h;
+          p.hz = THREE.MathUtils.clamp(p.hz + p.vhz * h, -0.16, 0.16);
+
+          p.varmY += (-82 * p.armY - 6.6 * p.varmY + _cLA.y * 0.48) * h;
+          p.armY = THREE.MathUtils.clamp(p.armY + p.varmY * h, -0.24, 0.24);
+          p.varmZ += (-78 * p.armZ - 6.6 * p.varmZ + _cLA.x * 0.38) * h;
+          p.armZ = THREE.MathUtils.clamp(p.armZ + p.varmZ * h, -0.18, 0.18);
+
+          // 2. Female bust secondary spring (3-axis + rotation + breathing lift)
+          if (rig.isFemale) {
+            const breathLift = breath * 0.08 * U;
+            p.vy += (-72 * (p.y - breathLift) - 4.6 * p.vy - _cLA.y * 1.45 - aPitch * 0.08) * h;
+            p.y = THREE.MathUtils.clamp(p.y + p.vy * h, -1.05 * U, 1.05 * U);
+
+            p.vx += (-68 * p.x - 4.8 * p.vx - _cLA.x * 1.25 - aYaw * 0.10 - aRoll * 0.06) * h;
+            p.x = THREE.MathUtils.clamp(p.x + p.vx * h, -0.52 * U, 0.52 * U);
+
+            p.vz += (-85 * p.z - 5.4 * p.vz - _cLA.z * 0.95 + aPitch * 0.06) * h;
+            p.z = THREE.MathUtils.clamp(p.z + p.vz * h, -0.45 * U, 0.45 * U);
+
+            p.vrx += (-72 * p.rx - 4.6 * p.vrx + _cLA.y * 2.2 + aPitch * 0.14) * h;
+            p.rx = THREE.MathUtils.clamp(p.rx + p.vrx * h, -0.32, 0.32);
+
+            p.vry += (-72 * p.ry - 4.8 * p.vry - _cLA.x * 2.0 - aYaw * 0.14) * h;
+            p.ry = THREE.MathUtils.clamp(p.ry + p.vry * h, -0.22, 0.22);
+          }
+
+          // 3. Pet companion spring (squash & bounce on head)
+          if (pet && pet.visible) {
+            p.vpy += (-64 * p.py - 4.2 * p.vpy - _hLA.y * 1.15) * h;
+            p.py = THREE.MathUtils.clamp(p.py + p.vpy * h, -0.06, 0.18);
+
+            p.vpx += (-60 * p.px - 4.5 * p.vpx - _hLA.x * 0.95) * h;
+            p.px = THREE.MathUtils.clamp(p.px + p.vpx * h, -0.08, 0.08);
+
+            p.vpz += (-60 * p.pz - 4.5 * p.vpz - _hLA.z * 0.95) * h;
+            p.pz = THREE.MathUtils.clamp(p.pz + p.vpz * h, -0.08, 0.08);
+
+            p.vprx += (-70 * p.prx - 4.8 * p.vprx + _hLA.z * 1.7 + _hLA.y * 0.6) * h;
+            p.prx = THREE.MathUtils.clamp(p.prx + p.vprx * h, -0.35, 0.35);
+
+            p.vprz += (-70 * p.prz - 4.8 * p.vprz - _hLA.x * 1.7) * h;
+            p.prz = THREE.MathUtils.clamp(p.prz + p.vprz * h, -0.35, 0.35);
+          }
+        }
+
+        // Apply head & arm follow-through offsets
+        rig.headPivot.rotation.x += p.hx;
+        rig.headPivot.rotation.y += p.hy;
+        rig.headPivot.rotation.z += p.hz;
+        rig.rShoulder.rotation.x += p.armY * 0.50;
+        rig.lShoulder.rotation.x += p.armY * 0.50;
+        rig.rShoulder.rotation.z += p.armZ * 0.35;
+        rig.lShoulder.rotation.z += p.armZ * 0.35;
+        rig.rElbow.rotation.x = Math.min(0, rig.rElbow.rotation.x - p.armY * 0.65);
+        rig.lElbow.rotation.x = Math.min(0, rig.lElbow.rotation.x - p.armY * 0.65);
+
+        // Apply bust position, rotation & subtle volume-preserving squash-and-stretch
+        if (rig.isFemale) {
+          rig.bustBone.position.set(rig.bustRestPos.x + p.x, rig.bustRestPos.y + p.y, rig.bustRestPos.z + p.z);
+          rig.bustBone.rotation.set(p.rx, p.ry, 0);
+          const sy = THREE.MathUtils.clamp(1 + (p.y / U) * 0.08 - (p.z / U) * 0.05, 0.86, 1.16);
+          const sxz = 1 / Math.sqrt(sy);
+          rig.bustBone.scale.set(sxz, sy, sxz);
+        }
+
+        // Apply pet position, tilt & squash-and-stretch
+        if (pet && pet.visible) {
+          pet.position.x = 0.02 + p.px;
+          pet.position.y += p.py;
+          pet.position.z = 0.04 + p.pz;
+          pet.rotation.x = p.prx;
+          pet.rotation.z = p.prz;
+          const psy = THREE.MathUtils.clamp(1 + p.py * 1.35, 0.84, 1.22);
+          const psxz = 1 / Math.sqrt(psy);
+          pet.scale.set(psxz, psy, psxz);
+        }
+      }
+
+      function refreshGenderUI() {
+        genderBtns.forEach(btn => {
+          const idx = +btn.dataset.genderIdx; btn.style.display = idx < castCount ? '' : 'none';
+          const isF = dancers[idx].isFemale; btn.textContent = '#' + (idx + 1) + ' ' + (isF ? 'F' : 'M');
+          btn.className = isF
+            ? 'flex-1 py-1 rounded-lg text-[10px] font-extrabold border transition active:scale-95 bg-pink-500/25 border-pink-400/60 text-pink-200'
+            : 'flex-1 py-1 rounded-lg text-[10px] font-extrabold border transition active:scale-95 bg-slate-800 border-slate-600 text-slate-300';
+        });
+      }
+
+      function setCast(n) {
+        castCount = n; selectedSlot = 0; slotBtn.textContent = '#1'; lidColorEl.value = pipSkinColors[0];
+        castBtns.forEach(b => {
+          const on = +b.dataset.cast === n;
+          b.classList.toggle('bg-pink-400', on); b.classList.toggle('text-slate-950', on); b.classList.toggle('bg-slate-800', !on);
+        });
+        refreshGenderUI(); renderBgSlotsUI(); renderVoiceSlotsUI();
+      }
+      castBtns.forEach(b => b.addEventListener('click', () => { setCast(+b.dataset.cast); stepSimulation(0); }));
+      genderBtns.forEach(btn => btn.addEventListener('click', () => {
+        const idx = +btn.dataset.genderIdx, nextF = !dancers[idx].isFemale;
+        [dancers[idx], pipRigs[idx]].forEach(rig => {
+          rig.isFemale = nextF;
+          rig.maleTorsoHolder.visible = !nextF;
+          rig.femaleTorsoHolder.visible = nextF;
+          resetBustPhysics(rig);
+        });
+        refreshGenderUI(); renderBgSlotsUI(); renderVoiceSlotsUI();
+      }));
+
+      slotBtn.addEventListener('click', () => {
+        selectedSlot = (selectedSlot + 1) % castCount;
+        slotBtn.textContent = '#' + (selectedSlot + 1);
+        lidColorEl.value = pipSkinColors[selectedSlot];
+        showToast('Skin upload will replace #' + (selectedSlot + 1));
+      });
+
+      skinInput.addEventListener('change', e => {
+        const file = e.target.files && e.target.files[0]; if (!file) return;
+        const reader = new FileReader();
+        reader.onload = ev => {
+          const img = new Image();
+          img.onload = () => {
+            if (img.naturalWidth !== 64 || img.naturalHeight !== 64) { showToast('Upload a 64×64 Minecraft skin PNG.'); skinInput.value = ''; return; }
+            const newTex = new THREE.CanvasTexture(img);
+            newTex.magFilter = newTex.minFilter = THREE.NearestFilter; newTex.generateMipmaps = false; newTex.encoding = THREE.sRGBEncoding;
+            const sampled = sampleFaceSkinHex(img);
+            if (sampled) { pipSkinColors[selectedSlot] = sampled; lidColorEl.value = sampled; }
+            const ccTheme = extractDominantSkinColor(img);
+            pipCcColors[selectedSlot] = ccTheme;
+            lastCcSig = '';
+            const oldTex = dancers[selectedSlot].texture;
+            [dancers[selectedSlot], pipRigs[selectedSlot]].forEach(rig => {
+              rig.innerMat.map = rig.outerMat.map = rig.skinIn.map = rig.skinOut.map = newTex;
+              rig.innerMat.needsUpdate = rig.outerMat.needsUpdate = rig.skinIn.needsUpdate = rig.skinOut.needsUpdate = true;
+              rig.texture = newTex;
+            });
+            oldTex.dispose();
+            showToast('Applied skin to #' + (selectedSlot + 1) + ' • CC ' + ccTheme.fill);
+          };
+          img.onerror = () => { showToast('Invalid PNG'); skinInput.value = ''; };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+
+      let pipMode = 'pip', showPet = true, showCC = true;
+      document.querySelectorAll('[data-pipmode]').forEach(btn => btn.addEventListener('click', () => {
+        pipMode = btn.dataset.pipmode;
+        stageShell.classList.toggle('square', pipMode === 'pip'); setTimeout(resizeRenderer, 60);
+        document.querySelectorAll('[data-pipmode]').forEach(b => {
+          b.className = b.dataset.pipmode === pipMode ? 'flex-1 py-1 rounded bg-pink-400 text-slate-950' : 'flex-1 py-1 rounded text-slate-300';
+        });
+      }));
+      petBtn.addEventListener('click', () => { showPet = !showPet; petBtn.textContent = 'Pet: ' + (showPet ? 'On' : 'Off'); });
+      ccBtn.addEventListener('click', () => {
+        showCC = !showCC;
+        ccBtn.className = showCC ? 'px-2 py-1 rounded-lg bg-yellow-400/20 border border-yellow-400/50 text-yellow-200' : 'px-2 py-1 rounded-lg bg-slate-800 border border-slate-600 text-slate-400';
+      });
+      lidColorEl.addEventListener('input', () => { pipSkinColors[selectedSlot] = lidColorEl.value; });
+      const faceFields = { 'mouth-style': 'style', 'mouth-y': 'y', 'blink-chk': 'blink', 'pet-type': 'pet' };
+      let shownSlot = -1;
+      function syncFaceUI() {
+        shownSlot = selectedSlot;
+        const c = faceCfg[selectedSlot];
+        Object.entries(faceFields).forEach(([id, key]) => { if (key === 'blink') $(id).checked = c[key]; else $(id).value = c[key]; });
+      }
+      Object.entries(faceFields).forEach(([id, key]) => ['input', 'change'].forEach(ev => $(id).addEventListener(ev, () => {
+        const el = $(id), i = selectedSlot, c = faceCfg[i];
+        const next = key === 'blink' ? el.checked : key === 'y' ? parseFloat(el.value) : el.value;
+        if (next === c[key]) return;
+        c[key] = next;
+        if (key === 'pet') setPet(i);
+        store.set('rv_face_' + i, JSON.stringify(c));
+      })));
+      document.addEventListener('click', () => setTimeout(() => { if (shownSlot !== selectedSlot) syncFaceUI(); }, 0));
+      setTimeout(syncFaceUI, 0);
+
+      // ============================================================
+      // 7. TRANSPORT & PORTRAIT TALKING ANIMATION
+      // ============================================================
+      let animTime = 0, isPlaying = false, isExporting = false;
+
+      function setPlaying(on) {
+        isPlaying = on;
+        playPauseIcon.textContent = on ? '⏸' : '▶';
+        playPauseLabel.textContent = on ? 'Pause' : 'Play';
+        if (on) { ensureAudioCtx(); startAudioFrom(animTime); }
+        else { stopAudioPlayback(); if ('speechSynthesis' in window) window.speechSynthesis.cancel(); }
+      }
+
+      function getActiveTalkState(t) {
+        let activeSeg = null;
+        for (let i = 0; i < scriptSegments.length; i++) {
+          const s = scriptSegments[i];
+          if (t >= s.start && t < s.end) { activeSeg = s; break; }
+        }
+        const fIdx = Math.min(lipFrames.length - 1, Math.max(0, Math.floor(t * 60)));
+        const lip = lipFrames.length ? lipFrames[fIdx] : { rms: 0, shape: 0 };
+        const locked = speakerLockEl.value;
+        const speaker = locked === 'auto' ? (activeSeg ? activeSeg.speaker % castCount : selectedSlot % castCount) : (parseInt(locked, 10) % castCount);
+        return { speaker, emotion: activeSeg ? activeSeg.emotion : 'neutral', caption: activeSeg ? activeSeg.text : '', rms: lip.rms, shape: lip.shape };
+      }
+
+      // Gesture pose: R arm fwd, out, elbow | L arm fwd, out, elbow | head yaw, pitch, roll | chest yaw, lean
+      const REST = [-0.08, 0.14, -0.25, -0.08, 0.14, -0.25, 0, 0, 0, 0, 0];
+      const G = {
+        explain: [-0.55, 0.3, -1.35, -0.15, 0.18, -0.4, -0.1, 0.02, 0.07, -0.1, 0.03],
+        explainL: [-0.15, 0.18, -0.4, -0.55, 0.3, -1.35, 0.1, 0.02, -0.07, 0.1, 0.03],
+        open: [-0.45, 0.62, -1.1, -0.45, 0.62, -1.1, 0, -0.05, 0.04, 0, -0.02],
+        point: [-0.95, 0.5, -0.45, -0.1, 0.2, -0.5, 0.05, 0.06, -0.05, 0.18, 0.08],
+        chin: [-0.75, 0.05, -1.9, -0.35, 0.02, -1.2, 0.18, -0.08, 0.14, 0.06, 0],
+        think: [-0.2, 0.2, -0.5, -0.3, 0.45, -1.5, -0.25, -0.1, -0.1, -0.08, -0.02],
+        cheer: [-2.55, 0.45, -0.45, -2.55, 0.45, -0.45, 0, -0.18, 0, 0, -0.06],
+        fist: [-1.0, 0.25, -1.9, -0.2, 0.2, -0.6, -0.08, 0.05, 0.05, -0.14, 0.07],
+        guard: [-1.15, 0.2, -1.75, -1.15, 0.2, -1.75, 0.04, -0.1, 0.06, 0, -0.1],
+        flinch: [-0.6, 0.75, -1.5, -0.6, 0.75, -1.5, -0.3, -0.04, -0.12, -0.2, -0.09],
+        wave: [-0.2, 1.9, -0.7, -0.08, 0.16, -0.3, 0.08, -0.05, 0.1, 0.05, 0],
+        facepalm: [-1.25, -0.28, -2.0, -0.05, 0.12, -0.3, 0.12, 0.3, 0.06, 0, 0.06],
+        droop: [0.05, 0.06, -0.15, 0.05, 0.06, -0.15, 0.1, 0.28, 0.08, 0.04, 0.09]
+      };
+      const MOODS = { neutral: ['explain', 'open', 'explainL', 'point', 'chin', 'think'], hype: ['cheer', 'fist', 'open', 'point'], happy: ['open', 'cheer', 'explain', 'explainL'], scared: ['guard', 'flinch', 'open'], sad: ['droop', 'think', 'chin'] };
+      let beats = [], beatsFor = null;
+      const lipAt = t => lipFrames[Math.max(0, Math.min(lipFrames.length - 1, Math.floor(t * 60)))] || { rms: 0, shape: 0 };
+      function envelope(t, half) { let sum = 0, w = 0; for (let i = -12; i <= 12; i++) { const k = 1 - Math.abs(i) / 13; sum += lipAt(t + i / 12 * half).rms * k; w += k; } return sum / w; }
+      function buildBeats() {
+        beatsFor = scriptSegments; beats = [];
+        let prevName = '';
+        scriptSegments.forEach((seg, si) => {
+          const list = MOODS[seg.emotion] || MOODS.neutral;
+          const newSpeaker = !si || scriptSegments[si - 1].speaker !== seg.speaker;
+          const a = seg.action || autoAction(seg);
+          seg.cue = a === 'none' ? null : a;
+          let x = seg.start, n = 0;
+          if (ACTS[seg.cue]) { beats.push({ t: seg.start, pose: G[ACTS[seg.cue][1]], cut: newSpeaker, size: 1 }); x += 1.6; n = 1; }
+          const words = seg.text.split(/\s+/).filter(Boolean), total = words.join('').length || 1, voiced = [];
+          for (let q = seg.start; q < seg.end; q += 1 / 60) if (lipAt(q).rms > 0.08) voiced.push(q);
+          let used = 0;
+          if (seg.wordTimes && seg.wordTimes.length === words.length) seg.words = words.map((w, i) => ({ w, t: seg.wordTimes[i] }));
+          else seg.words = words.map((w, i) => { const f = used / total; used += w.length; return { w, t: voiced.length ? voiced[Math.floor(f * voiced.length)] : seg.start + f * (seg.end - seg.start) }; });
+          while (x < seg.end - 0.6 || !n) {
+            // land the gesture on the loudest syllable nearby
+            let peak = x, best = 0;
+            for (let p = x; p < x + 0.45; p += 0.05) if (lipAt(p).rms > best) { best = lipAt(p).rms; peak = p; }
+            let name = list[Math.floor(hash(si * 17 + n * 5 + 3) * list.length)];
+            if (name === prevName) name = list[(list.indexOf(name) + 1) % list.length];
+            prevName = name;
+            beats.push({ t: n ? peak - 0.22 : seg.start, pose: G[name], cut: newSpeaker && !n, size: 0.85 + hash(si + n * 31) * 0.3 });
+            x += 1.15 + hash(si * 7 + n) * 0.9; n++;
+          }
+          const last = beats[beats.length - 1];
+          if (seg.end - last.t > 1.1) beats.push({ t: seg.end - 0.35, pose: REST, size: 1 });
+        });
+      }
+      const sized = (b, c) => REST[c] + (b.pose[c] - REST[c]) * b.size;
+      function channel(c, t) {
+        let i = beats.length - 1; while (i >= 0 && beats[i].t > t) i--;
+        if (i < 0) return REST[c];
+        const b = beats[i], from = b.cut || !i ? REST[c] : channel(c, b.t - 0.001);
+        const k = Math.min(1, (t - b.t) / 0.62), e = 1 - Math.pow(1 - k, 3) * Math.cos(k * 4.2); // fast out, soft overshoot, settle
+        return from + (sized(b, c) - from) * e;
+      }
+      const drift = (t, s) => Math.sin(t * 0.83 + s) * 0.6 + Math.sin(t * 1.37 + s * 2.7) * 0.4;
+
+      function animatePipPortrait(t, dt) {
+        const st = getActiveTalkState(t);
+        if (beatsFor !== scriptSegments) buildBeats();
+        const curBg = slotBgs[st.speaker] || 'room';
+        applyBackground(curBg);
+        meadowClouds.forEach(cm => { cm.position.x = ((cm.userData.x + t * cm.userData.s + 7) % 14) - 7; });
+        updateMotes(t, curBg);
+        const body = envelope(t - 0.06, 0.35), accent = Math.max(-0.3, Math.min(0.5, envelope(t, 0.09) - envelope(t - 0.12, 0.3)));
+        const scared = st.emotion === 'scared' ? 1 : 0;
+        pipRigs.forEach((rig, idx) => {
+          const active = idx === st.speaker;
+          if (!active) {
+            if (rig.root.visible) { rig.root.visible = false; resetBustPhysics(rig); }
+            return;
+          }
+          if (!rig.root.visible) {
+            rig.root.visible = true;
+            resetBustPhysics(rig);
+          }
+          const s = idx * 3.1, breath = Math.sin(t * 1.9 + s), P = (c, lag) => channel(c, t - lag);
+          const shake = scared * Math.sin(t * 23) * 0.012 * body;
+          rig.root.position.set(shake, 0, 0);
+          rig.root.rotation.y = (idx % 2 ? -0.12 : 0.12) + drift(t * 0.6, s) * 0.05;
+          rig.hipsPivot.position.set(drift(t * 0.7, s + 1) * 0.025, 12 * U + breath * 0.008 + body * 0.025 + accent * 0.035, 0);
+          const yaw = P(9, 0.04), lean = P(10, 0.02);
+          rig.waistPivot.rotation.set(lean * 0.5, yaw * 0.4, drift(t, s + 2) * 0.022);
+          rig.chestPivot.rotation.set(lean * 0.6 + breath * 0.012, yaw * 0.6, P(8, 0.12) * 0.25);
+          rig.headPivot.rotation.set(P(7, 0) + accent * 0.2 + drift(t * 1.3, s + 4) * 0.025, P(6, 0) - yaw * 0.5 + drift(t * 0.9, s + 5) * 0.07, P(8, 0.05) + drift(t, s + 6) * 0.025);
+          const sway = drift(t * 1.5, s + 7) * 0.04, beat = accent * 0.28;
+          rig.rShoulder.rotation.set(P(0, 0.05) + sway - beat * 0.4, 0, -P(1, 0.07) - breath * 0.015);
+          rig.lShoulder.rotation.set(P(3, 0.09) - sway - beat * 0.25, 0, P(4, 0.11) + breath * 0.015);
+          rig.rElbow.rotation.set(Math.min(0, P(2, 0.13) - beat), 0, 0);
+          rig.lElbow.rotation.set(Math.min(0, P(5, 0.18) - beat * 0.7), 0, 0);
+          const sg = segAt(t), a = sg ? sg.cue : null, u = sg ? t - sg.start : 0, fade = Math.max(0, 1 - u / 1.5);
+          if (a === 'wave') rig.rElbow.rotation.z = Math.sin(u * 11) * 0.55 * fade; else rig.rElbow.rotation.z = 0;
+          if (a === 'jump' || a === 'cheer' || a === 'shock') rig.root.position.y = Math.abs(Math.sin(Math.min(u, a === 'cheer' ? 1.1 : 0.55) * Math.PI / 0.55)) * (a === 'shock' ? 0.12 : 0.26);
+          if (a === 'laugh') { const h = Math.abs(Math.sin(u * 13)) * fade; rig.hipsPivot.position.y += h * 0.06; rig.headPivot.rotation.x -= h * 0.16; }
+          pipPets[idx].visible = showPet;
+          if (showPet) { pipPets[idx].position.y = 8.32 * U + Math.max(0, envelope(t - 0.18, 0.1) - envelope(t - 0.36, 0.2)) * 0.16; pipPets[idx].rotation.y = drift(t * 1.2, s + 9) * 0.35; }
+          updateRigPhysics(rig, pipPets[idx], dt, breath, sg, u);
+          updateProps(sg, u);
+          const bt = (t + idx * 1.1) % 3.7;
+          drawFaceOverlay(idx, lipAt(Math.floor(t * 12) / 12 + 0.03).shape, bt > 3.55 || (bt > 3.3 && bt < 3.4 && hash(Math.floor(t / 3.7)) > 0.6));
+        });
+        paintCc();
+        return st;
+      }
+
+      // ---- ACTIONS, SYMBOLS, CAPTIONS, SOUND ----
+      // name: [chip label, pose, symbol]
+      const ACTS = { wave: ['👋 Wave', 'wave', 'note'], jump: ['⬆ Jump', 'cheer', 'star'], laugh: ['😂 Laugh', 'open', 'note'], facepalm: ['🤦 Facepalm', 'facepalm', 'drop'], shock: ['😱 Shock', 'flinch', '!'], point: ['👉 Point', 'point', '!'], think: ['🤔 Think', 'chin', '?'], cheer: ['🎉 Cheer', 'cheer', 'star'], love: ['❤ Love', 'open', 'heart'], tnt: ['💥 TNT', 'guard', '!'] };
+      const ACT_RE = new RegExp('\\[(' + Object.keys(ACTS).join('|') + '|none)\\]', 'gi');
+      const RULES = [['tnt', /tnt|explo|boom|hiss|blow/], ['wave', /^(hi|hey|hello|yo|bye|welcome|what'?s up)\b/], ['laugh', /haha|lol|lmao|funny|hilarious/], ['love', /love|cute|thank|beautiful/], ['facepalm', /bruh|oh no|no way|not a|fail|dirt|ugh/], ['jump', /let'?s go|yay|woo|we won|finally/], ['shock', /wait|uh oh|what the|run|help/], ['think', /\?$|maybe|how|why|hmm/], ['point', /\b(look|you|that|there)\b/]];
+      let autoOn = true, musicOn = true, sfxOn = true, fxBuf = null, fxKey = null, fxSrc = null;
+      function autoAction(seg) {
+        const hit = RULES.find(r => r[1].test(seg.text.toLowerCase()));
+        return hit ? hit[0] : seg.emotion === 'hype' ? 'cheer' : seg.emotion === 'scared' ? 'shock' : 'none';
+      }
+      const segAt = t => scriptSegments.find(x => t >= x.start && t < x.end);
+
+      const BITS = { '!': ['#ffd21f', '..#..|..#..|..#..|..#..|.....|..#..'], '?': ['#4fd8ff', '.###.|#...#|...#.|..#..|.....|..#..'], heart: ['#ff4d7d', '.#.#.|#####|#####|.###.|..#..'], drop: ['#7cc8ff', '..#..|..#..|.###.|#####|.###.'], note: ['#c58bff', '..###|..#.#|..#..|###..|###..'], star: ['#ffe45c', '..#..|.###.|#####|.###.|..#..'] };
+      const symTex = {};
+      Object.entries(BITS).forEach(([k, [col, art]]) => {
+        const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d'), rows = art.split('|');
+        [[3, '#14101c'], [1, col]].forEach(([sz, color]) => rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch === '#') { g.fillStyle = color; const o = sz === 3 ? 1 : 0; g.fillRect(3 + x * 2 - o, 2 + y * 2 - o, sz === 3 ? 4 : 2, sz === 3 ? 4 : 2); } })));
+        const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter; t.encoding = THREE.sRGBEncoding; symTex[k] = t;
+      });
+      const symbol = new THREE.Sprite(new THREE.SpriteMaterial({ map: symTex['!'], transparent: true, depthTest: false, toneMapped: false })); pipScene.add(symbol);
+      const basic = o => new THREE.MeshBasicMaterial(Object.assign({ toneMapped: false }, o));
+      const tntM = basic({ map: tex('#d6342c', g => { R(g, '#f4f1ea', 0, 5, 16, 6); [2, 6, 11].forEach(x => { R(g, '#222', x, 6, 3, 1); R(g, '#222', x + 1, 6, 1, 4); }); }) });
+      const tnt = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), tntM); pipScene.add(tnt);
+      const debris = Array.from({ length: 22 }, (_, i) => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.09), basic({ color: [0xd6342c, 0xffb02e, 0xf4f1ea, 0x555555][i % 4] })); pipScene.add(m); return m; });
+      const flashM = basic({ color: 0xfff1c0, transparent: true, depthTest: false, depthWrite: false });
+      const flashScene = new THREE.Scene(); flashScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), flashM));
+      const BOOM = 1.1;
+      function updateProps(sg, u) {
+        const a = sg ? sg.cue : null, info = ACTS[a];
+        symbol.visible = !!info && u < 1.8;
+        if (symbol.visible) { const k = Math.min(1, u / 0.3), sc = 0.46 * (1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2)); symbol.material.map = symTex[info[2]]; symbol.position.set(0.68, 2.9 + Math.sin(u * 6) * 0.03, 0.3); symbol.scale.set(sc, sc, 1); }
+        tnt.visible = a === 'tnt' && u < BOOM;
+        if (tnt.visible) { tnt.position.set(-0.82, 1.85 + Math.max(0, 0.3 - u) * 4, 0.45); tnt.rotation.y = 0.5; tnt.scale.setScalar(1 + Math.max(0, u - 0.8)); tntM.color.setScalar(Math.floor(u * 8) % 2 ? 4 : 1); }
+        const d = u - BOOM, boom = a === 'tnt' && d >= 0 && d < 0.8;
+        debris.forEach((m, i) => { m.visible = boom; if (!boom) return; const an = i * 2.4, v = 1 + hash(i) * 1.6; m.position.set(-0.82 + Math.cos(an) * v * d, 1.85 + Math.sin(an) * v * d - 2.5 * d * d, 0.45 + (hash(i + 9) - 0.5) * d * 2); m.rotation.set(d * 9 + i, d * 7, 0); m.scale.setScalar(1.3 - d); });
+        flashM.opacity = boom ? Math.max(0, 0.9 - d * 5) : 0;
+      }
+
+      const ccCanvas = document.createElement('canvas'); ccCanvas.width = 1080;
+      ccCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:15';
+      stageShell.appendChild(ccCanvas);
+      function drawCaption(g, H) {
+        const seg = segAt(animTime); if (!showCC || !seg || !seg.words || !seg.words.length) return;
+        let i = 0; while (i < seg.words.length - 1 && seg.words[i + 1].t <= animTime) i++;
+        const first = i - i % 3, group = seg.words.slice(first, first + 3), theme = pipCcColors[seg.speaker % castCount];
+        let fs = 78; g.save(); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+        const font = () => { g.font = '900 ' + fs + 'px Inter, sans-serif'; };
+        const width = () => group.reduce((n, x) => n + g.measureText(x.w.toUpperCase()).width, 0) + (group.length - 1) * fs * 0.4;
+        font(); while (width() > 940 && fs > 30) { fs -= 4; font(); }
+        let x = 540 - width() / 2;
+        group.forEach((o, k) => {
+          const word = o.w.toUpperCase(), w = g.measureText(word).width, on = first + k === i;
+          const pop = on ? 1.08 + 0.14 * Math.max(0, 1 - (animTime - o.t) / 0.16) : 1;
+          g.save(); g.translate(x + w / 2, H * (H > 1200 ? 0.77 : 0.86)); g.scale(pop, pop);
+          g.strokeStyle = '#0b0710'; g.lineWidth = fs * 0.24; g.strokeText(word, 0, 0);
+          g.fillStyle = on ? theme.fill : '#ffffff'; g.fillText(word, 0, 0); g.restore();
+          x += w + fs * 0.4;
+        });
+        g.restore();
+      }
+      function paintCc() {
+        ccOverlay.style.display = 'none';
+        const H = pipMode === 'cam' ? 1920 : 1080; if (ccCanvas.height !== H) ccCanvas.height = H;
+        const g = ccCanvas.getContext('2d'); g.clearRect(0, 0, 1080, H); drawCaption(g, H);
+      }
+
+      // all sound is generated here: original music loop + effects, ducked under the voice
+      function buildMix(withVoice) {
+        if (beatsFor !== scriptSegments) buildBeats();
+        const sr = 48000, len = Math.ceil(TOTAL_DURATION * sr), buf = ensureAudioCtx().createBuffer(1, len, sr), o = buf.getChannelData(0);
+        const tone = (t, dur, f0, f1, vol, noise = 0) => {
+          let ph = 0, lp = 0; const n = Math.floor(dur * sr), s = Math.floor(t * sr);
+          for (let i = 0; i < n && s + i < len; i++) {
+            const k = i / n; ph += (f0 + (f1 - f0) * k) / sr;
+            lp += ((hash(i * 0.731) * 2 - 1) - lp) * 0.12;
+            const wave = noise ? lp * 2.5 : Math.asin(Math.sin(ph * 6.2832)) * 0.64;
+            if (s + i >= 0) o[s + i] += wave * vol * Math.min(1, i / 300) * Math.pow(1 - k, 2);
+          }
+        };
+        if (musicOn) {
+          const chords = [[0, 4, 7], [-3, 0, 4], [-7, -3, 0], [-5, -1, 2]], hz = n => 261.63 * Math.pow(2, n / 12), step = 60 / 108 / 2;
+          for (let i = 0; i * step < TOTAL_DURATION; i++) {
+            const c = chords[Math.floor(i / 8) % 4], t = i * step, duck = 1 - Math.min(0.6, envelope(t, 0.3));
+            tone(t, step * 1.8, hz(c[[0, 1, 2, 1][i % 4]] + 12), hz(c[[0, 1, 2, 1][i % 4]] + 12), 0.045 * duck);
+            if (i % 4 === 0) tone(t, step * 3.6, hz(c[0] - 12), hz(c[0] - 12), 0.09 * duck);
+          }
+        }
+        if (sfxOn) scriptSegments.forEach((seg, i) => {
+          const t = seg.start, a = seg.cue;
+          if (i && scriptSegments[i - 1].speaker !== seg.speaker) tone(t - 0.08, 0.2, 0, 0, 0.12, 1);
+          if (ACTS[a]) tone(t, 0.14, 420, 1100, 0.2);
+          if (a === 'jump' || a === 'cheer') [523, 659, 784, 1047].forEach((f, k) => tone(t + 0.08 + k * 0.07, 0.18, f, f, 0.13));
+          if (a === 'laugh') [0, 1, 2, 3].forEach(k => tone(t + k * 0.13, 0.1, 620 - k * 40, 500, 0.12));
+          if (a === 'facepalm') tone(t + 0.3, 0.25, 180, 60, 0.35);
+          if (a === 'tnt') { tone(t, BOOM, 0, 0, 0.09, 1); tone(t + BOOM, 0.9, 0, 0, 0.5, 1); tone(t + BOOM, 0.7, 110, 30, 0.5); }
+        });
+        if (withVoice && audioBuffer) {
+          const v = audioBuffer.getChannelData(0), r = audioBuffer.sampleRate / sr;
+          for (let i = 0; i < len; i++) { const p = i * r, j = p | 0; if (j + 1 >= v.length) break; o[i] += v[j] + (v[j + 1] - v[j]) * (p - j); }
+        }
+        for (let i = 0; i < len; i++) o[i] = Math.max(-1, Math.min(1, o[i]));
+        return buf;
+      }
+      function startFx(offset) {
+        const ctx = ensureAudioCtx(); if (!ctx) return;
+        if (beatsFor !== scriptSegments) buildBeats();
+        if (fxKey !== beats) { fxBuf = buildMix(false); fxKey = beats; }
+        if (offset >= fxBuf.duration) return;
+        fxSrc = ctx.createBufferSource(); fxSrc.buffer = fxBuf; fxSrc.connect(ctx.destination); fxSrc.start(0, Math.max(0, offset));
+      }
+
+      function redirect() { beatsFor = null; if (isPlaying) startAudioFrom(animTime); stepSimulation(0); }
+      function scriptChanged() {
+        const lines = parseScriptLines(scriptBox.value);
+        if (exactLineTimings && exactLineTimings[0] && exactLineTimings[0].asr && lines.length === exactLineTimings.length) exactLineTimings = exactLineTimings.map((x, i) => Object.assign({}, x, { text: lines[i].text, action: lines[i].action, emotion: lines[i].emotion, speaker: lines[i].speaker }));
+        else if (exactLineTimings) exactLineTimings = exactLineTimings.map((x, i) => lines[i] && lines[i].text === x.text ? Object.assign({}, x, { action: lines[i].action, emotion: lines[i].emotion, speaker: lines[i].speaker }) : x);
+        rebuildTalkTimeline(); redirect();
+      }
+      $('auto-btn').addEventListener('click', () => {
+        scriptBox.value = scriptBox.value.split('\n').map(line => {
+          const p = parseScriptLines(line)[0]; if (!p) return line;
+          const a = autoAction(p), clean = line.replace(ACT_RE, '').trim();
+          return a === 'none' ? clean : clean + ' [' + a + ']';
+        }).join('\n');
+        scriptChanged(); showToast('Actions added! Tap a line, then a button below to change it');
+      });
+      [...Object.entries(ACTS).map(([k, v]) => [k, v[0]]), ['none', '✕ None']].forEach(([key, label]) => {
+        const b = document.createElement('button'); b.textContent = label; b.className = 'px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 whitespace-nowrap shrink-0';
+        b.addEventListener('click', () => {
+          const lines = scriptBox.value.split('\n'), pos = scriptBox.selectionStart, n = scriptBox.value.slice(0, pos).split('\n').length - 1;
+          lines[n] = lines[n].replace(ACT_RE, '').trim() + ' [' + key + ']';
+          scriptBox.value = lines.join('\n'); scriptBox.setSelectionRange(pos, pos); scriptChanged(); showToast('Line ' + (n + 1) + ' → ' + label);
+        });
+        $('chips').appendChild(b);
+      });
+      scriptBox.addEventListener('change', scriptChanged);
+      $('music-btn').addEventListener('click', e => { musicOn = !musicOn; e.target.textContent = '🎵 ' + (musicOn ? 'On' : 'Off'); redirect(); });
+      $('sfx-btn').addEventListener('click', e => { sfxOn = !sfxOn; e.target.textContent = '🔊 ' + (sfxOn ? 'On' : 'Off'); redirect(); });
+
+      // ============================================================
+      // 8. RENDER & SIMULATION LOOP
+      // ============================================================
+      const _cssSz = new THREE.Vector2();
+      function draw() {
+        renderer.getSize(_cssSz); const w = _cssSz.x, h = _cssSz.y, tall = pipMode === 'cam';
+        const t = animTime, seg = scriptSegments.find(x => t >= x.start && t < x.end);
+        const since = seg ? t - seg.start : 9, push = seg ? smoothstep(0, seg.end - seg.start, since) : 0;
+        const punch = seg && (seg.emotion === 'hype' || seg.emotion === 'scared') ? 0.07 : 0.025;
+        const zoom = 1 - push * 0.055 - punch * Math.exp(-since * 6) * Math.min(1, since * 14);
+        pipCam.aspect = w / h;
+        pipCam.position.set(0.24 + drift(t * 0.7, 1) * 0.035, 2.42 + drift(t * 0.8, 4) * 0.02, (tall ? 5.2 : 4.35) * zoom);
+        const q = seg && seg.cue === 'tnt' ? since - BOOM : -1, shake = q >= 0 ? Math.exp(-q * 5) * 0.09 : 0;
+        pipCam.position.x += Math.sin(t * 71) * shake; pipCam.position.y += Math.sin(t * 53) * shake;
+        pipCam.lookAt(0, tall ? 2.2 : 2.34, 0); pipCam.updateProjectionMatrix();
+        renderer.getDrawingBufferSize(_cssSz);
+        const bw = Math.round(_cssSz.x * 0.75), bh = Math.round(_cssSz.y * 0.75);
+        if (bgRT.width !== bw || bgRT.height !== bh) bgRT.setSize(bw, bh);
+        postMat.uniforms.asp.value = w / h;
+        renderer.setRenderTarget(bgRT); renderer.render(bgScene, pipCam);
+        renderer.setRenderTarget(null); renderer.autoClear = true; renderer.render(postScene, postCam);
+        renderer.autoClear = false; renderer.clearDepth(); renderer.render(pipScene, pipCam); if (flashM.opacity > 0) renderer.render(flashScene, postCam); renderer.autoClear = true;
+      }
+let currentTalkState = { speaker: 0, caption: '' };
+      function stepSimulation(dt) {
+        if (isPlaying && !isExporting) {
+          if (audioBuffer && activeAudioSrc && audioCtx) {
+            animTime = audioPlayStartAnimTime + (audioCtx.currentTime - audioPlayStartCtxTime);
+            if (animTime >= TOTAL_DURATION) { animTime = 0; startAudioFrom(0); }
+          } else {
+            animTime += dt; if (animTime >= TOTAL_DURATION) { animTime = animTime % TOTAL_DURATION; startAudioFrom(animTime); }
+          }
+        } else if (isPlaying && isExporting) animTime += dt;
+
+        currentTalkState = animatePipPortrait(animTime, dt);
+        timeReadout.textContent = animTime.toFixed(1) + 's / ' + TOTAL_DURATION.toFixed(1) + 's';
+        grooveReadout.textContent = '#' + (currentTalkState.speaker + 1) + (exactLineTimings ? ' • Sync' : audioBuffer ? ' • Audio' : ' • Script');
+        scrubber.value = Math.min(TOTAL_DURATION, animTime).toFixed(2);
+      }
+
+      function resizeRenderer() {
+        if (isExporting) return;
+        const w = stageShell.clientWidth, h = stageShell.clientHeight;
+        if (w <= 0 || h <= 0) return;
+        renderer.setSize(w, h, false);
+      }
+      if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resizeRenderer).observe(stageShell);
+      window.addEventListener('resize', resizeRenderer); resizeRenderer();
+
+      let lastFrameMs = performance.now();
+      function animate(nowMs) {
+        requestAnimationFrame(animate);
+        if (isExporting) { lastFrameMs = nowMs; return; }
+        try {
+          const rawDt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000)); lastFrameMs = nowMs;
+          stepSimulation(rawDt); draw();
+        } catch (err) { showFatalError('Render error: ' + err.message); }
+      }
+
+      playPauseBtn.addEventListener('click', () => setPlaying(!isPlaying));
+      restartBtn.addEventListener('click', () => { animTime = 0; pipRigs.forEach(resetBustPhysics); setPlaying(true); stepSimulation(0); });
+      scrubber.addEventListener('input', () => { animTime = parseFloat(scrubber.value); if (isPlaying) startAudioFrom(animTime); stepSimulation(0); });
+
+      let exitTimer = null;
+      enterRecordBtn.addEventListener('click', () => { document.body.classList.add('record-mode'); document.body.classList.remove('show-exit'); setTimeout(resizeRenderer, 60); restartBtn.click(); });
+      exitRecordBtn.addEventListener('click', e => { e.stopPropagation(); document.body.classList.remove('record-mode', 'show-exit'); setTimeout(resizeRenderer, 60); });
+      stageShell.addEventListener('click', () => {
+        if (!document.body.classList.contains('record-mode')) return;
+        document.body.classList.add('show-exit'); clearTimeout(exitTimer);
+        exitTimer = setTimeout(() => document.body.classList.remove('show-exit'), 2800);
+      });
+
+      // ============================================================
+      // 9. 60FPS MP4 EXPORT (with Auto-Colored Captions & AAC Audio)
+      // ============================================================
+      const comp = document.createElement('canvas'); comp.width = 1080; comp.height = 1920;
+      const cx = comp.getContext('2d');
+      function drawExportCaption(text, speakerIdx = 0) {
+        if (!showCC || !text) return;
+        const ccTheme = pipCcColors[speakerIdx] || { fill: '#fde047', stroke: '#000000' };
+        cx.save();
+        const fs = 52;
+        cx.font = '900 ' + fs + 'px Inter, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'top'; cx.lineJoin = 'round';
+        cx.strokeStyle = ccTheme.stroke; cx.lineWidth = Math.round(fs * 0.24); cx.fillStyle = ccTheme.fill;
+        const boxX = 540, maxW = 920, lines = []; let cur = '';
+        text.split(' ').forEach(w => { const t = cur ? cur + ' ' + w : w; if (cx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t; });
+        if (cur) lines.push(cur);
+        const startY = comp.height * 0.92 - lines.length * (fs * 1.15);
+        lines.forEach((ln, i) => { const y = startY + i * fs * 1.15; cx.strokeText(ln, boxX, y); cx.fillText(ln, boxX, y); });
+        cx.restore();
+      }
+
+      async function pickVideoCodec(base) {
+        for (const codec of ['avc1.64002A', 'avc1.4D002A', 'avc1.42002A', 'vp09.00.41.08']) {
+          const cfg = Object.assign({ codec }, base);
+          if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg;
+        }
+        throw new Error('Browser cannot encode 1080p60 MP4.');
+      }
+
+      async function prepare48kStereo(srcBuf) {
+        const ch = Math.min(2, Math.max(1, srcBuf.numberOfChannels)), sr = 48000;
+        if (srcBuf.sampleRate === sr && srcBuf.numberOfChannels === ch) return srcBuf;
+        const off = new OfflineAudioContext(ch, Math.ceil(srcBuf.duration * sr), sr);
+        const s = off.createBufferSource(); s.buffer = srcBuf; s.connect(off.destination); s.start(0);
+        return await off.startRendering();
+      }
+
+      async function exportMp4() {
+        if (isExporting) return;
+        if (!window.VideoEncoder || !window.Mp4Muxer) { showToast('MP4 Export needs Chrome/Edge with WebCodecs.'); return; }
+        stopAudioPlayback(); if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        const H = pipMode === 'cam' ? 1920 : 1080; comp.height = H;
+        isExporting = true; document.body.classList.add('exporting');
+        const wasPlaying = isPlaying;
+
+        try {
+          const vCfg = await pickVideoCodec({ width: 1080, height: H, framerate: 60, bitrate: 12000000 });
+          let encBuf = null, aCfg = null, useAudio = false;
+          if (window.AudioEncoder) {
+            try {
+              encBuf = await prepare48kStereo(buildMix(true));
+              const tCfg = { codec: 'mp4a.40.2', sampleRate: encBuf.sampleRate, numberOfChannels: encBuf.numberOfChannels, bitrate: 128000 };
+              if ((await AudioEncoder.isConfigSupported(tCfg)).supported) { aCfg = tCfg; useAudio = true; }
+              else if (encBuf.numberOfChannels === 1) {
+                const stOff = new OfflineAudioContext(2, encBuf.length, 48000);
+                const ss = stOff.createBufferSource(); ss.buffer = encBuf; ss.connect(stOff.destination); ss.start(0);
+                encBuf = await stOff.startRendering();
+                const tCfg2 = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 };
+                if ((await AudioEncoder.isConfigSupported(tCfg2)).supported) { aCfg = tCfg2; useAudio = true; }
+              }
+              if (!useAudio) showToast('AAC unsupported on this browser — video only.');
+            } catch (_) { showToast('Audio encode failed — video only.'); }
+          }
+
+          const target = new Mp4Muxer.ArrayBufferTarget();
+          const muxOpts = { target, fastStart: 'in-memory', firstTimestampBehavior: 'offset', video: { codec: vCfg.codec.startsWith('vp') ? 'vp9' : 'avc', width: 1080, height: H, frameRate: 60 } };
+          if (useAudio) muxOpts.audio = { codec: 'aac', numberOfChannels: aCfg.numberOfChannels, sampleRate: aCfg.sampleRate };
+          const muxer = new Mp4Muxer.Muxer(muxOpts);
+
+          let failure = null;
+          const vEnc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: e => { failure = e; } }); vEnc.configure(vCfg);
+          if (useAudio) {
+            const aEnc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => { failure = e; } }); aEnc.configure(aCfg);
+            const sr = encBuf.sampleRate, ch = encBuf.numberOfChannels, maxS = Math.min(encBuf.length, Math.round(TOTAL_DURATION * sr)), chunk = 1024;
+            for (let off = 0; off < maxS; off += chunk) {
+              const n = Math.min(chunk, maxS - off), data = new Float32Array(n * ch);
+              for (let c = 0; c < ch; c++) data.set(encBuf.getChannelData(c).subarray(off, off + n), c * n);
+              const ad = new AudioData({ format: 'f32-planar', sampleRate: sr, numberOfFrames: n, numberOfChannels: ch, timestamp: Math.round((off / sr) * 1e6), data });
+              aEnc.encode(ad); ad.close();
+              while (aEnc.encodeQueueSize > 8 && !failure) await new Promise(r => setTimeout(r, 4));
+              if (failure) throw failure;
+            }
+            await aEnc.flush();
+          }
+
+          renderer.setPixelRatio(1); renderer.setSize(1080, H, false);
+          animTime = 0; isPlaying = true;
+
+          const frames = Math.round(TOTAL_DURATION * 60);
+          for (let i = 0; i < frames; i++) {
+            stepSimulation(i ? FIXED_DT : 0); draw();
+            cx.drawImage(canvas, 0, 0, 1080, H);
+            drawCaption(cx, H);
+            const frame = new VideoFrame(comp, { timestamp: Math.round(i * 1e6 / 60), duration: 16667 });
+            vEnc.encode(frame, { keyFrame: i % 60 === 0 }); frame.close();
+            while (vEnc.encodeQueueSize > 4 && !failure) await new Promise(r => setTimeout(r, 5));
+            if (failure) throw failure;
+            if (i % 15 === 0) { exportBtn.textContent = Math.round(i / frames * 100) + '%'; await new Promise(r => setTimeout(r, 0)); }
+          }
+          await vEnc.flush(); muxer.finalize();
+
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob([target.buffer], { type: 'video/mp4' }));
+          a.download = 'talking_cam.mp4'; a.click();
+          showToast('Saved talking_cam.mp4' + (useAudio ? ' (with audio!)' : ''));
+        } catch (err) {
+          showToast('Export failed: ' + err.message);
+        }
+        isExporting = false; document.body.classList.remove('exporting'); isPlaying = wasPlaying;
+        exportBtn.textContent = 'Export MP4';
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); resizeRenderer();
+      }
+      exportBtn.addEventListener('click', exportMp4);
+
+      try {
+        setCast(2);
+        rebuildTalkTimeline();
+        stepSimulation(0);
+        draw();
+        requestAnimationFrame(animate);
+      } catch (err) { showFatalError('Startup error: ' + err.message); }
+    })();
+  </script>
+</body>
+</html>
