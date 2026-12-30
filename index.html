@@ -1406,21 +1406,39 @@
       });
       async function cloneLine(text) {
         if (cloneCache.has(text)) return cloneCache.get(text);
-        const gc = await import('https://cdn.jsdelivr.net/npm/@gradio/client@1.14.2/dist/index.min.js');
-        const step = async (name, job) => { try { return await job(); } catch (err) { throw new Error(name + ' failed: ' + (err.message || err.title || 'unknown')); } };
-        if (!cloneApp) cloneApp = await step('Connect', () => gc.Client.connect('https://resembleai-chatterbox.hf.space'));
-        const info = await step('API check', () => cloneApp.view_api());
-        const ep = info.named_endpoints['/generate_tts_audio'];
-        if (!ep) throw new Error('The Chatterbox demo has changed.');
+        // Plain requests to the demo's HTTP API (no cookies, no client library)
+        const BASE = 'https://resembleai-chatterbox.hf.space/gradio_api';
+        const step = async (name, url, opts) => {
+          let res;
+          try { res = await fetch(url, opts); } catch (err) { throw new Error(name + ' failed: ' + err.message); }
+          if (!res.ok) throw new Error(name + ' failed: HTTP ' + res.status);
+          return res;
+        };
+        if (!cloneApp) {
+          const info = await (await step('Connect', BASE + '/info')).json();
+          const ep = info.named_endpoints && info.named_endpoints['/generate_tts_audio'];
+          if (!ep) throw new Error('The Chatterbox demo has changed.');
+          cloneApp = ep.parameters;
+        }
+        const form = new FormData();
+        form.append('files', myVoice, 'voice' + (/wav/.test(myVoice.type) ? '.wav' : /mp4|m4a|aac/.test(myVoice.type) ? '.m4a' : '.mp3'));
+        const path = (await (await step('Upload', BASE + '/upload', { method: 'POST', body: form })).json())[0];
         // the demo takes at most 300 characters per request
         const parts = text.match(/.{1,290}(\s|$)|.{1,290}/g);
         const ctx = new OfflineAudioContext(1, 1, 48000), bufs = [];
         for (const part of parts) {
-          const args = ep.parameters.map(p => p.parameter_default);
-          args[0] = part.trim(); args[1] = gc.handle_file(myVoice);
-          const res = await step('Generate', () => cloneApp.predict('/generate_tts_audio', args));
-          const wav = await step('Download', () => fetch(res.data[0].url));
-          if (!wav.ok) throw new Error('Could not download the audio.');
+          const args = cloneApp.map(p => p.parameter_default);
+          args[0] = part.trim();
+          args[1] = { path, meta: { _type: 'gradio.FileData' } };
+          const call = BASE + '/call/generate_tts_audio';
+          const job = await (await step('Generate', call, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: args }) })).json();
+          const stream = await (await step('Result', call + '/' + job.event_id)).text();
+          const done = stream.match(/event: complete\s*\ndata: (.*)/);
+          if (!done) {
+            const bad = stream.match(/event: error\s*\ndata: (.*)/);
+            throw new Error('Demo refused: ' + (bad && bad[1] !== 'null' ? bad[1] : 'GPU limit reached or server busy. Try again later.'));
+          }
+          const wav = await step('Download', JSON.parse(done[1])[0].url);
           bufs.push(await ctx.decodeAudioData(await wav.arrayBuffer()));
         }
         const out = bufs.length === 1 ? bufs[0] : stitchMonoBuffers(bufs, 0.1, 48000).master;
